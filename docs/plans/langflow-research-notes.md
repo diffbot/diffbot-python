@@ -1,6 +1,8 @@
 # Langflow integration: research notes
 
 > Companion to [langflow-integration.md](./langflow-integration.md). Collected 2026-12-02. These are raw findings, citations, and things that didn't belong in the plan. "✅ opened" means the page or file was fetched during this run. Paraphrases are marked; quotes are verbatim from the fetched content.
+>
+> **Revised 2026-12-02:** Andrew dropped Org/Person Enhance from v0.1 (now 7 components, no SDK change) and chose the package name `lfx-diffbot`, published by Diffbot from `diffbot/lfx-diffbot`. The evidence for the name is in §1 (PyPI row) and §5.
 
 ## 1. Pages and files opened
 
@@ -29,7 +31,7 @@
 | Frontend registries | https://github.com/langflow-ai/langflow/blob/main/src/frontend/src/utils/styleUtils.ts and `src/frontend/src/icons/lazyIconImports.ts` | ✅ | `SIDEBAR_BUNDLES` at line ~423 includes `{display_name:"Exa",name:"exa",icon:"Exa"}`, Firecrawl (`FirecrawlCrawlApi`), SerpApi (`SerpSearch`), Tavily (`TavilyIcon`). Icon alias map lists `FirecrawlCrawlApi/MapApi/ScrapeApi/SearchApi` (so 4 Firecrawl components). No Diffbot entry. |
 | Store router | https://github.com/langflow-ai/langflow/blob/main/src/backend/base/langflow/api/v1/store.py | ✅ (route list only) | `GET /check/`, `GET /check/api_key`, `POST /components/` (201), `PATCH /components/{id}`, `GET /components/`, `GET /components/{id}`, `GET /tags`, `GET/POST /users/likes…`. No current docs page about the Store was opened. |
 | Repo tree | https://api.github.com/repos/langflow-ai/langflow/contents/src/bundles | ✅ | 28 standalone bundle dirs (amazon, anthropic, arxiv, azure, cohere, confluent, datastax, docling, duckduckgo, empiriolabs, exa, firecrawl, google, ibm, microsoft, nextplaid, ollama, openai-compatible, openai, oracle, paddle, serpingapi, serply, slack, toolguard, valkey, vllm) plus `lfx-bundles`, `NIGHTLY.md`, `PORTING.md`. `src/bundles/lfx-bundles/src/lfx_bundles/` has about 70 providers including tavily, serpapi, searchapi, spider, scrapegraph, apify, agentql, mrscraper, perplexity, wikipedia. `src/lfx/src/lfx/components/{tavily,exa}` contain only `__init__.py`. |
-| PyPI JSON | `https://pypi.org/pypi/<name>/json` | ✅ | `langflow` 1.13.5 (2026-12-01): deps pin the 16 curated `lfx-*`; the `bundles` extra adds `lfx-bundles[all-no-torch]`, arxiv, confluent, duckduckgo, empiriolabs, exa, firecrawl, nextplaid, paddle, serpingapi, serply, valkey. `lfx` 1.13.5. `lfx-bundles` 1.3.15 (2026-12-02), MIT, Python `>=3.10,<3.16`. `lfx-exa` 0.2.1 and `lfx-firecrawl` 0.2.1 (2026-10-21) require `lfx>=1.14.0.dev0` (newer than stable 1.13.5). All `lfx-*` checked have author `Langflow <contact@langflow.org>`. **`lfx-diffbot`: 404, name unclaimed.** The PyPI HTML pages for `lfx-exa` / `lfx-firecrawl` failed to render (JS required); the JSON API worked. |
+| PyPI JSON | `https://pypi.org/pypi/<name>/json` | ✅ | `langflow` 1.13.5 (2026-12-01): deps pin the 16 curated `lfx-*`; the `bundles` extra adds `lfx-bundles[all-no-torch]`, arxiv, confluent, duckduckgo, empiriolabs, exa, firecrawl, nextplaid, paddle, serpingapi, serply, valkey. `lfx` 1.13.5. `lfx-bundles` 1.3.15 (2026-12-02), MIT, Python `>=3.10,<3.16`. `lfx-exa` 0.2.1 and `lfx-firecrawl` 0.2.1 (2026-10-21) require `lfx>=1.14.0.dev0` (newer than stable 1.13.5). All Langflow-repo `lfx-*` packages checked have author `Langflow <contact@langflow.org>`. **Vendor-published `lfx-*` packages also exist:** `lfx-keenable` 0.1.2 (author `Keenable <hello@keenable.ai>`, repo `github.com/keenableai/lfx-keenable`), `lfx-olostep` 0.1.0 (author `Olostep`, repo `github.com/olostep-api/lfx-olostep`), `lfx-boldrouter` 0.1.0 (author `BoldRouter <support@boldrouter.com>`). **`lfx-diffbot`: 404, name unclaimed** as of 2026-12-02. The PyPI HTML pages for `lfx-exa` / `lfx-firecrawl` failed to render (JS required); the JSON API worked. |
 | Third-party example | https://github.com/fxmacrodata/langflow-fxmacrodata | ✅ | Out-of-tree bundle `lfx_fxmacrodata` with a `langflow.extensions` entry point and packaged `extension.json`; "lfx 1.12.1+ and Bundle API 1"; source install only (no PyPI). Credentials via "the component's password field backed by a Langflow global secret"; "Credentials are never model-visible tool parameters"; "Exported component nodes leave the API-key input empty". Validates with `lfx extension validate … --execute-imports` + pytest. |
 | Search result (not opened) | https://github.com/ASCIT31/langflow-darkmoon/pull/1 | ⚠️ search snippet only | Claims to repackage a `LANGFLOW_COMPONENTS_PATH` dir as `lfx-darkmoon`, the "officially supported distribution route for third-party providers", shipping "extension.json + component sources + icon". Unverified, and especially unverified whether an out-of-tree icon actually renders. |
 
@@ -37,9 +39,9 @@
 
 - `pyproject.toml`: `name = "diffbot"`, `version = "3.4.1"`, `requires-python = ">=3.9"`, deps `httpx>=0.27`, `click>=8.1`, `rich>=13`.
 - `Diffbot.__init__(token, *, timeout=30.0, retry, api_base, kg_base, llm_base, nlp_base, …_url overrides, transport)` raises `ValidationError` on an empty token. `DiffbotAsync` mirrors it.
-- Public `request(method, url, *, params, headers, json, …, retryable=True, stream=False)` goes through the retry policy and raises on non-2xx. This is the Enhance fallback.
+- Public `request(method, url, *, params, headers, json, …, retryable=True, stream=False)` goes through the retry policy and raises on non-2xx. Not needed for v0.1. It would only matter if Enhance came back without an SDK wrapper.
 - Methods: `extract` (default `api="analyze"`, `fmt="markdown"`), `ask` (iterator of text chunks), `ask_json(messages, schema)`, `crawl*`, `dql(query, size=10, from_=0, format="json", …)`, `dql_parallel`, ontology helpers, `web_search(text, num_results→size, max_tokens→maxTokens, snippet_length→snippetLength; FULL ⇒ rerank=none)`, `account`, `verify_token`, `entities`, `nlp`.
-- `grep -ri enhance src/diffbot` only finds a comment in `types.py` ("DQL / Enhance-bulk export formats"). There is **no Enhance wrapper**.
+- `grep -ri enhance src/diffbot` only finds a comment in `types.py` ("DQL / Enhance-bulk export formats"). There is **no Enhance wrapper**. Since Enhance is out of v0.1 (Andrew, 2026-12-02), this is no longer a gap. All 7 v0.1 operations map to `web_search`, `extract`, `dql`, and `ask` / `ask_json`.
 - `resolve_token()` order: explicit → `DIFFBOT_API_TOKEN` → `~/.diffbot/credentials`. Unsuitable for multi-user servers.
 - `release.yml`: tag `v*` → verify → sdist/wheel + binaries → PyPI trusted publishing (OIDC) → GitHub release. RCs use a PEP 440 prerelease version and matching tag; the GitHub release is marked prerelease. `workflow_dispatch` is a dry run.
 - User-Agent is fixed as `diffbot-python/<version>`; there's no constructor option to extend it.
@@ -58,5 +60,12 @@
 - Whether a `SecretStrInput` default can reference a global variable by name through the public API.
 - How Tool Mode names and slugs actions for a component with two outputs (for example Data + DataFrame), and whether to set one output as the tool output.
 - Whether Langflow has an intake process for new vendor-hosted standalones under `src/bundles/`. Nothing is documented.
-- Whether Langflow objects to third parties using the `lfx-` PyPI prefix. Nothing is documented either way; the manifest docs call `lfx-<name>` a "convention".
+- ~~Whether third parties may use the `lfx-` PyPI prefix.~~ Resolved: vendors already publish under it (keenable, olostep, boldrouter), and the quickstart and manifest docs present `lfx-<name>` as the convention. Langflow has published no explicit policy.
 - SerpAPI component count; MrScraper and Firecrawl auth input names (assumed secret inputs, not opened).
+
+## 5. Decisions log
+
+| Date | Decision | Source / evidence |
+| --- | --- | --- |
+| 2026-12-02 | Drop Organization Enhance and Person Enhance from v0.1. Ship 7 components: Web Search, Page Extract, Org Search, Person Search, News Search, KG DQL Query, LLM Ask. Revisit only if users ask for enrichment. | Andrew. Reason given: matches Jerome's Nov 17 view that Enhance is "bloat for the LLM" and Dify's scope; no SDK change needed. |
+| 2026-12-02 | Package `lfx-diffbot`, published by Diffbot (`Diffbot <support@diffbot.com>`) from repo `diffbot/lfx-diffbot` (repo still to be created by Andrew). | Andrew. Evidence: `lfx-exa` is published by Langflow itself (https://pypi.org/project/lfx-exa/). Vendors publish `lfx-keenable`, `lfx-olostep`, `lfx-boldrouter` (PyPI JSON metadata checked 2026-12-02). Langflow's extensions quickstart (https://docs.langflow.org/extensions-quickstart) uses `lfx-<name>`. |
