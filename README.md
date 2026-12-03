@@ -482,8 +482,10 @@ curl -fsSL https://raw.githubusercontent.com/diffbot/diffbot-python/main/install
 Pin a specific release or install location with flags (or the `DB_VERSION` / `DB_INSTALL_DIR` environment variables); re-running the installer upgrades an existing install in place:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/diffbot/diffbot-python/main/install.sh | sh -s -- --version v0.2.1 --bin-dir ~/bin
+curl -fsSL https://raw.githubusercontent.com/diffbot/diffbot-python/main/install.sh | sh -s -- --version <tag> --bin-dir ~/bin
 ```
+
+Replace `<tag>` with any release tag from the [latest release](https://github.com/diffbot/diffbot-python/releases/latest) page.
 
 ### How to use
 
