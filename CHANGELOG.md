@@ -4,6 +4,15 @@ All notable changes to the `diffbot` Python package are documented here. The for
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Security
+
+- **The API token is redacted from `httpx` request logs.** Constructing `Diffbot` or
+  `DiffbotAsync` adds a filter to the `httpx` logger that rewrites `token=<value>` in
+  `diffbot.com` URLs to `token=REDACTED`. Log levels are unchanged. URLs on other hosts,
+  including a custom `api_base`/`*_url`, are not rewritten.
+
 ## [3.4.1] - 2026-11-18
 
 Same code as 3.4.1rc1, which was verified against diffbot-mcp CI.
