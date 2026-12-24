@@ -8,6 +8,7 @@ import httpx
 
 from . import __version__
 from ._constants import API_BASE, DEFAULT_TIMEOUT, KG_BASE, LLM_BASE, NLP_HOST_BASE
+from ._logging import install_httpx_token_filter
 from ._transport import (
     QueryParams,
     RetryPolicy,
@@ -160,6 +161,7 @@ class Diffbot:
         self.nlp_url = nlp_url or f"{nlp_base}/v1/"
         self.dql_url = dql_url or f"{kg_base}/kg/v3/dql"
         self.ontology_url = ontology_url or f"{kg_base}/kg/ontology"
+        install_httpx_token_filter()
         self._retry_policy = resolve_retry_policy(retry)
         self._http = httpx.Client(
             timeout=timeout,
@@ -541,6 +543,7 @@ class DiffbotAsync:
         self.nlp_url = nlp_url or f"{nlp_base}/v1/"
         self.dql_url = dql_url or f"{kg_base}/kg/v3/dql"
         self.ontology_url = ontology_url or f"{kg_base}/kg/ontology"
+        install_httpx_token_filter()
         self._retry_policy = resolve_retry_policy(retry)
         self._http = httpx.AsyncClient(
             timeout=timeout,
