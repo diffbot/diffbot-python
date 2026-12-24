@@ -80,6 +80,9 @@ def extract(url, output, fmt, api):
             click.echo(f"Output written to {output}")
         else:
             print_markdown(output_str)
+    except ValidationError as e:  # e.g. a URL that validate_extract_url rejects
+        click.echo(f"Error: {e}", err=True)
+        raise click.Abort()
     except ExtractionError as e:
         click.echo(f"Extraction error {e.error_code}: {e.error}", err=True)
         raise click.Abort()

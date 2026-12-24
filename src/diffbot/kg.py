@@ -79,6 +79,14 @@ def _named_dql_options(
     }
 
 
+def _dql_params(client: Any, search_archive: Optional[bool]) -> Dict[str, Any]:
+    """Query string for ``POST /kg/v3/dql``."""
+    params: Dict[str, Any] = {"token": client.token}
+    if search_archive:
+        params["searchArchive"] = 1
+    return params
+
+
 def _decode_dql(response: Any, format: ExportFormat, raw: bool) -> Any:
     """Decode a DQL response by ``format``: json -> dict, csv -> str, xls/xlsx -> bytes,
     jsonl -> iterator of entities. ``raw=True`` always returns the undecoded bytes."""
@@ -125,13 +133,14 @@ def dql(
     non_canonical_facts: Optional[bool] = None,
     no_dedup_articles: Optional[bool] = None,
     cluster: Optional[DqlCluster] = None,
+    search_archive: Optional[bool] = None,
 ) -> Any:
     named = _named_dql_options(
         type, col, filter_exclude, exportseparator, exportfile, jsonmode,
         non_canonical_facts, no_dedup_articles, cluster,
     )
     body = _build_dql_body(query, size, from_, format, filter, exportspec, extra, named)
-    response = client.request("POST", client.dql_url, params={"token": client.token}, json=body)
+    response = client.request("POST", client.dql_url, params=_dql_params(client, search_archive), json=body)
     return _decode_dql(response, format, raw)
 
 
@@ -155,13 +164,14 @@ async def dql_async(
     non_canonical_facts: Optional[bool] = None,
     no_dedup_articles: Optional[bool] = None,
     cluster: Optional[DqlCluster] = None,
+    search_archive: Optional[bool] = None,
 ) -> Any:
     named = _named_dql_options(
         type, col, filter_exclude, exportseparator, exportfile, jsonmode,
         non_canonical_facts, no_dedup_articles, cluster,
     )
     body = _build_dql_body(query, size, from_, format, filter, exportspec, extra, named)
-    response = await client.request("POST", client.dql_url, params={"token": client.token}, json=body)
+    response = await client.request("POST", client.dql_url, params=_dql_params(client, search_archive), json=body)
     if not raw and format == "jsonl":
         return _aiter_jsonl(response.text)
     return _decode_dql(response, format, raw)

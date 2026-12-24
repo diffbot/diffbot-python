@@ -6,8 +6,20 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the projec
 
 ## [Unreleased]
 
+### Added
+
+- `dql(..., search_archive=True)` (sync and async) sends `searchArchive=1`.
+- `diffbot.dql`: `quote`, `validate_date`, `validate_language`, `needs_archive`, and
+  organization, person and news query builders.
+- `diffbot.validate_extract_url` and `diffbot.normalize_web_url`.
+
 ### Security
 
+- **`extract()` now validates the URL** and raises `ValidationError` for non-http(s) URLs,
+  embedded credentials, and private, loopback, link-local, reserved or metadata hosts.
+  Pass `allow_private_urls=True` to allow private hosts. No DNS lookup is made.
+- **`APIError` no longer carries the API token.** `token=` values and the client's token
+  are replaced with `REDACTED` in the message, body and headers.
 - **The API token is redacted from `httpx` request logs.** Constructing `Diffbot` or
   `DiffbotAsync` adds a filter to the `httpx` logger that rewrites `token=<value>` in
   `diffbot.com` URLs to `token=REDACTED`. Log levels are unchanged. URLs on other hosts,

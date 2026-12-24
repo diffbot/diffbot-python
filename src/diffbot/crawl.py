@@ -87,7 +87,7 @@ def crawl(
             max_to_process_per_subdomain, use_canonical, notify_webhook, notify_email,
         ),
     )
-    _raise_on_create_error(client.request("GET", client.crawler_url, params=params))
+    _raise_on_create_error(client.request("GET", client.crawler_url, params=params), client.token)
 
     yield CrawlEvent(
         event_type=CrawlEventType.JOB_CREATED,
@@ -120,13 +120,13 @@ def crawl(
         if status_code not in (0, 7):
             message = job_status.get("message", "")
             if "fail" in message.lower() or "error" in message.lower():
-                raise JobError(job_name, f"Crawler job failed: {message}")
+                raise JobError(job_name, f"Crawler job failed: {message}", token=client.token)
             break
 
         time.sleep(poll_interval)
 
 
-def _raise_on_create_error(response: Any) -> None:
+def _raise_on_create_error(response: Any, token: str) -> None:
     """The crawler reports some create failures (e.g. a job name over 30 chars, errorCode
     505) as HTTP 200 with ``errorCode``/``error`` in the body and creates nothing; surface
     them instead of returning JOB_CREATED. The error keeps the real status, body and
@@ -136,7 +136,7 @@ def _raise_on_create_error(response: Any) -> None:
     except ValueError:
         return
     if isinstance(data, dict) and data.get("errorCode"):
-        raise APIError(response.status_code, response.text, headers=dict(response.headers))
+        raise APIError(response.status_code, response.text, headers=dict(response.headers), token=token)
 
 
 def _named_create_options(
@@ -255,7 +255,7 @@ async def crawl_async(
             max_to_process_per_subdomain, use_canonical, notify_webhook, notify_email,
         ),
     )
-    _raise_on_create_error(await client.request("GET", client.crawler_url, params=params))
+    _raise_on_create_error(await client.request("GET", client.crawler_url, params=params), client.token)
 
     yield CrawlEvent(
         event_type=CrawlEventType.JOB_CREATED,
@@ -288,7 +288,7 @@ async def crawl_async(
         if status_code not in (0, 7):
             message = job_status.get("message", "")
             if "fail" in message.lower() or "error" in message.lower():
-                raise JobError(job_name, f"Crawler job failed: {message}")
+                raise JobError(job_name, f"Crawler job failed: {message}", token=client.token)
             break
 
         await asyncio.sleep(poll_interval)
@@ -355,7 +355,7 @@ def _download_params(client: Any, name: str, format: CrawlDownloadFormat, type: 
     return params
 
 
-def _decode_download(name: str, text: str, format: CrawlDownloadFormat, type: Optional[str]) -> Any:
+def _decode_download(name: str, text: str, format: CrawlDownloadFormat, type: Optional[str], token: str) -> Any:
     # The ``urls`` report is always CSV text, whatever ``format`` says.
     if format == "csv" or type == "urls":
         return text
@@ -365,7 +365,7 @@ def _decode_download(name: str, text: str, format: CrawlDownloadFormat, type: Op
     if not isinstance(data, list):
         # e.g. ``{"errorCode": ..., "error": ...}`` for an unknown job
         error = data.get("error") if isinstance(data, dict) else None
-        raise JobError(name, f"Crawl data download failed: {error or 'unexpected response'}")
+        raise JobError(name, f"Crawl data download failed: {error or 'unexpected response'}", token=token)
     return data
 
 
@@ -385,7 +385,7 @@ def crawl_download(
         params=_download_params(client, name, format, type, num),
         follow_redirects=True,
     )
-    return _decode_download(name, response.text, format, type)
+    return _decode_download(name, response.text, format, type, client.token)
 
 
 async def crawl_download_async(
@@ -402,4 +402,4 @@ async def crawl_download_async(
         params=_download_params(client, name, format, type, num),
         follow_redirects=True,
     )
-    return _decode_download(name, response.text, format, type)
+    return _decode_download(name, response.text, format, type, client.token)

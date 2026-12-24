@@ -107,19 +107,21 @@ def _retry_delay(
     return _compute_delay(attempt, response.headers.get("retry-after"), policy)
 
 
-def raise_for_status(response: httpx.Response) -> None:
+def raise_for_status(response: httpx.Response, token: Optional[str] = None) -> None:
+    """Raise the matching :class:`APIError` for a non-2xx response. ``token`` is
+    scrubbed from the error."""
     if response.is_success:
         return
     status = response.status_code
     body = response.text
     headers = dict(response.headers)
     if status in (401, 403):
-        raise AuthError(status, body, headers=headers)
+        raise AuthError(status, body, headers=headers, token=token)
     if status == 404:
-        raise NotFoundError(status, body, headers=headers)
+        raise NotFoundError(status, body, headers=headers, token=token)
     if status == 429:
-        raise RateLimitError(status, body, retry_after=response.headers.get("retry-after"), headers=headers)
-    raise APIError(status, body, headers=headers)
+        raise RateLimitError(status, body, retry_after=response.headers.get("retry-after"), headers=headers, token=token)
+    raise APIError(status, body, headers=headers, token=token)
 
 
 def _build_kwargs(
@@ -161,6 +163,7 @@ def request(
     retryable: bool = True,
     follow_redirects: Optional[bool] = None,
     stream: bool = False,
+    token: Optional[str] = None,
 ) -> httpx.Response:
     """Send a request, retrying on 429/5xx/connection errors per ``retry_policy``, then
     raise for a non-2xx status. The request is rebuilt fresh on each attempt so a
@@ -198,7 +201,7 @@ def request(
         if response.is_success:
             return response
         response.read()
-        raise_for_status(response)
+        raise_for_status(response, token)
 
 
 async def request_async(
@@ -216,6 +219,7 @@ async def request_async(
     retryable: bool = True,
     follow_redirects: Optional[bool] = None,
     stream: bool = False,
+    token: Optional[str] = None,
 ) -> httpx.Response:
     """Async twin of :func:`request`."""
     kwargs = _build_kwargs(params, headers, json, content, data, timeout)
@@ -245,4 +249,4 @@ async def request_async(
         if response.is_success:
             return response
         await response.aread()
-        raise_for_status(response)
+        raise_for_status(response, token)
