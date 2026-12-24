@@ -10,10 +10,11 @@ from typing import cast
 import click
 import sys
 from rich.console import Console
+from rich.markup import escape
 from rich.progress import Progress, SpinnerColumn, TextColumn
 from rich.table import Table
 
-from diffbot import DiffbotError, ExportFormat
+from diffbot import DiffbotError, ExportFormat, InvalidResponseError
 
 from . import ontology
 from diffbot import resolve_token
@@ -192,6 +193,8 @@ def probe(queries, workers: int, as_json: bool):
         {"query": q, "hits": r.get("hits"), "results": r.get("results")}
         for q, r in zip(queries, results)
     ]
+    if any(row["hits"] is None for row in rows):
+        raise InvalidResponseError(200, "", "the response has no hit count")
     if as_json:
         click.echo(json.dumps(rows, indent=2, ensure_ascii=False))
         return
@@ -275,7 +278,7 @@ def export(query: str, out, fmt: str, exportspec, size: int, from_: int, filter_
 
     if sys.stdout.isatty():
         with Progress(SpinnerColumn(), TextColumn("[progress.description]{task.description}"), transient=True) as progress:
-            progress.add_task(description=f"[Querying...] {query}", total=None)
+            progress.add_task(description=f"[Querying...] {escape(query)}", total=None)
             hits = client.dql(query, size=0).get("hits", 0)
             csv_bytes = client.dql(query, size=size, from_=from_, format="csv", exportspec=resolved_spec or None, filter=filter_, raw=True)
     else:
@@ -285,8 +288,10 @@ def export(query: str, out, fmt: str, exportspec, size: int, from_: int, filter_
     click.echo("")
     click.echo(f"[Query] {query}")
 
-    reader = csv.reader(io.StringIO(csv_bytes.decode("utf-8")))
-    rows = list(reader)
+    try:
+        rows = list(csv.reader(io.StringIO(csv_bytes.decode("utf-8", "replace"))))
+    except csv.Error as e:
+        raise click.ClickException(f"the response is not valid CSV: {e}")
     if len(rows) < 2:
         click.echo("(no results)")
         return
@@ -295,11 +300,11 @@ def export(query: str, out, fmt: str, exportspec, size: int, from_: int, filter_
     table = Table(show_header=True, header_style="bold", show_lines=True)
     for i, header in enumerate(headers):
         if i < 3:
-            table.add_column(header, overflow="ellipsis", max_width=40, no_wrap=True)
+            table.add_column(escape(header), overflow="ellipsis", max_width=40, no_wrap=True)
         else:
-            table.add_column(header, overflow="ellipsis", max_width=20, no_wrap=True)
+            table.add_column(escape(header), overflow="ellipsis", max_width=20, no_wrap=True)
     for row in data_rows:
-        table.add_row(*row)
+        table.add_row(*map(escape, row))
 
     Console().print(table)
 

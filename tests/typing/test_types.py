@@ -50,7 +50,7 @@ adb = DiffbotAsync(token="t", transport=httpx.MockTransport(_handler))
 def test_dql_overloads():
     assert_type(db.dql("q"), DqlResponse)
     assert_type(db.dql("q", format="json"), DqlResponse)
-    assert_type(db.dql("q", size=0, from_=2, extra={"jsonmode": "extended", "n": 1}), DqlResponse)
+    assert_type(db.dql("q", size=0, from_=2, extra={"view": "x", "n": 1}), DqlResponse)
     assert_type(db.dql("q", format="csv"), str)
     assert_type(db.dql("q", format="csv", raw=True), bytes)
     assert_type(db.dql("q", raw=True), bytes)

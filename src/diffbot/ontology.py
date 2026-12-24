@@ -18,6 +18,29 @@ import pathlib
 import re
 from typing import Any, Dict, List, Optional, Tuple, Union
 
+from .errors import InvalidResponseError
+
+
+def _typed(value: Any, kind: type, what: str) -> Any:
+    """``value`` if it is a ``kind``, or an empty one if it is absent or null."""
+    if value is None:
+        return kind()
+    if not isinstance(value, kind):
+        raise InvalidResponseError(200, "", f"malformed ontology: {what} is not a {kind.__name__}")
+    return value
+
+
+def _parse(raw: Union[str, bytes]) -> Dict[str, Any]:
+    data: Any = None
+    try:
+        data = json.loads(raw)
+    except (ValueError, RecursionError):
+        pass
+    if not isinstance(data, dict):
+        text = raw if isinstance(raw, str) else raw.decode("utf-8", "replace")
+        raise InvalidResponseError(200, text, "the ontology is not a JSON object")
+    return data
+
 
 class Ontology:
     """Queryable view over a parsed Diffbot ontology document.
@@ -32,36 +55,40 @@ class Ontology:
 
     @classmethod
     def from_json(cls, raw: Union[str, bytes]) -> "Ontology":
-        """Build from a raw JSON string or bytes (e.g. an HTTP response body)."""
-        return cls(json.loads(raw))
+        """Build from a raw JSON string or bytes (e.g. an HTTP response body). Raises
+        :class:`~diffbot.InvalidResponseError` if it is not a JSON object."""
+        return cls(_parse(raw))
 
     @classmethod
     def from_path(cls, path: Union[str, pathlib.Path]) -> "Ontology":
         """Build from a JSON file on disk."""
-        return cls(json.loads(pathlib.Path(path).read_text()))
+        return cls(_parse(pathlib.Path(path).read_bytes()))
+
+    def _section(self, name: str) -> Dict[str, Any]:
+        return _typed(_typed(self.data, dict, "the document").get(name), dict, name)
 
     def types(self) -> List[str]:
         """All entity type names (e.g. ``Organization``, ``Person``)."""
-        return sorted(self.data.get("types", {}).keys())
+        return sorted(self._section("types"))
 
     def composites(self) -> List[str]:
         """All composite type names (e.g. ``Location``, ``Employment``)."""
-        return sorted(self.data.get("composites", {}).keys())
+        return sorted(self._section("composites"))
 
     def enums(self) -> List[str]:
         """All enum type names (e.g. ``Language``, ``Gender``)."""
-        return sorted(self.data.get("enums", {}).keys())
+        return sorted(self._section("enums"))
 
     def taxonomies(self) -> List[str]:
         """All taxonomy names (e.g. ``OrganizationCategory``)."""
-        return sorted(self.data.get("taxonomies", {}).keys())
+        return sorted(self._section("taxonomies"))
 
     @staticmethod
     def _fields_of(container: Dict[str, Any], type_name: str) -> Dict[str, Any]:
         entry = container.get(type_name)
         if entry is None:
             raise KeyError(f"Unknown name: {type_name}")
-        return entry.get("fields", {})
+        return _typed(_typed(entry, dict, type_name).get("fields"), dict, f"{type_name}.fields")
 
     def fields_for(self, type_name: str) -> Dict[str, Any]:
         """Return the field map of an entity type or composite.
@@ -69,8 +96,8 @@ class Ontology:
         Auto-routes: ``type_name`` may be an entity type (``Organization``) or a
         composite (``Location``). Raises ``KeyError`` if it is neither.
         """
-        types = self.data.get("types", {})
-        composites = self.data.get("composites", {})
+        types = self._section("types")
+        composites = self._section("composites")
         if type_name in types:
             return self._fields_of(types, type_name)
         if type_name in composites:
@@ -87,6 +114,7 @@ class Ontology:
         pattern = re.compile(search, re.IGNORECASE) if search else None
         out = []
         for name, meta in fields.items():
+            meta = _typed(meta, dict, name)
             if not include_deprecated and meta.get("isDeprecated"):
                 continue
             if pattern and not pattern.search(name):
@@ -96,29 +124,30 @@ class Ontology:
 
     def taxonomy_values(self, name: str, search: Optional[str] = None) -> List[str]:
         """Flatten a taxonomy's values (recursing into children), optionally filtered."""
-        tax = self.data.get("taxonomies", {}).get(name)
+        tax = self._section("taxonomies").get(name)
         if tax is None:
             raise KeyError(f"Unknown taxonomy: {name}")
         pattern = re.compile(search, re.IGNORECASE) if search else None
         out: List[str] = []
 
-        def walk(node: Dict[str, Any]) -> None:
-            n = node.get("name")
+        def walk(node: Any) -> None:
+            node = _typed(node, dict, f"a value of {name}")
+            n = _typed(node.get("name"), str, f"a value name of {name}")
             if n and (pattern is None or pattern.search(n)):
                 out.append(n)
-            for child in node.get("children", []) or []:
+            for child in _typed(node.get("children"), list, f"a value's children in {name}"):
                 walk(child)
 
-        for cat in tax.get("categories", []) or []:
+        for cat in _typed(_typed(tax, dict, name).get("categories"), list, f"{name}.categories"):
             walk(cat)
         return out
 
     def enum_values(self, name: str) -> List[str]:
         """Return the allowed values of an enum."""
-        enum = self.data.get("enums", {}).get(name)
+        enum = self._section("enums").get(name)
         if enum is None:
             raise KeyError(f"Unknown enum: {name}")
-        return list(enum.get("values", []))
+        return list(_typed(_typed(enum, dict, name).get("values"), list, f"{name}.values"))
 
     def find_named(self, search: str) -> List[str]:
         """Fallback search: every ``name`` anywhere in the document matching a regex."""
@@ -144,8 +173,8 @@ class Ontology:
         """Render one field as ``<name>: [<type>] [flags...]`` for display."""
         t = meta.get("type", "?")
         if t == "LinkedEntity":
-            le = meta.get("leType") or []
-            if le:
+            le = meta.get("leType")
+            if isinstance(le, list) and le:
                 t = f"LinkedEntity ({le[0]})"
         flags = []
         if meta.get("isList"):

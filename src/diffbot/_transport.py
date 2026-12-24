@@ -6,16 +6,28 @@ whether the underlying ``httpx.Client``/``httpx.AsyncClient`` call is awaited.
 """
 
 import asyncio
-import math
 import random
+import re
 import time
 from dataclasses import dataclass
+from datetime import timezone
 from email.utils import parsedate_to_datetime
+from http.cookiejar import CookieJar, DefaultCookiePolicy
 from typing import Any, Dict, Optional, Sequence, Union
 
 import httpx
 
-from .errors import APIError, AuthError, NotFoundError, RateLimitError
+from ._logging import redacting
+from ._numbers import check_integer, check_seconds, check_timeout
+from .errors import (
+    APIError,
+    AuthError,
+    InvalidResponseError,
+    NotFoundError,
+    RateLimitError,
+    ValidationError,
+    scrub_exception,
+)
 
 QueryParamValue = Union[str, int, float, bool]
 QueryParams = Dict[str, Union[QueryParamValue, Sequence[QueryParamValue], None]]
@@ -27,20 +39,28 @@ class RetryPolicy:
 
     ``max_attempts`` counts the initial try, so ``3`` means up to 2 retries. Disable
     per client with ``retry=False`` on the client constructor; disable per call with
-    ``retryable=False`` — required for GET-shaped mutations (e.g. ``crawl?delete=1``)
-    that must never be retried blindly.
+    ``retryable=False`` — required for requests that change state. The SDK sends crawl
+    create and delete (``GET`` requests that change state) once, whatever the policy.
 
     ``max_delay`` (seconds) caps the exponential backoff and is also the ceiling for
     a server's ``Retry-After``: if a 429/5xx asks for a longer wait (seconds or
     HTTP-date form), the SDK does not sleep or retry and raises at once —
     ``RateLimitError`` with ``retry_after`` set, or ``APIError`` (header in
     ``headers``) for a 5xx.
+
+    ``max_attempts`` must be at least 1 and the delays finite and not negative;
+    anything else raises ``ValidationError``.
     """
 
     max_attempts: int = 3
     base_delay: float = 0.25
     max_delay: float = 5.0
     jitter: bool = True
+
+    def __post_init__(self) -> None:
+        self.max_attempts = check_integer("max_attempts", self.max_attempts, minimum=1)
+        check_seconds("base_delay", self.base_delay)
+        check_seconds("max_delay", self.max_delay)
 
 
 DEFAULT_RETRY_POLICY = RetryPolicy()
@@ -52,29 +72,35 @@ def resolve_retry_policy(retry: Union[RetryPolicy, bool, None]) -> Optional[Retr
         return None
     if retry is None or retry is True:
         return DEFAULT_RETRY_POLICY
+    if not isinstance(retry, RetryPolicy):
+        raise ValidationError("retry must be a RetryPolicy, True, False or None")
     return retry
+
+
+def no_cookies() -> CookieJar:
+    """A cookie jar that stores nothing, so one response can't affect a later request."""
+    return CookieJar(policy=DefaultCookiePolicy(allowed_domains=[]))
 
 
 def _is_retryable_status(status_code: int) -> bool:
     return status_code == 429 or status_code >= 500
 
 
+_SECONDS_RE = re.compile(r"[0-9]+(?:\.[0-9]+)?")
+
+
 def _parse_retry_after(retry_after: Optional[str]) -> Optional[float]:
     """Parses ``Retry-After`` as seconds or an HTTP date into a non-negative delay (seconds)."""
     if not retry_after:
         return None
-    try:
-        seconds = float(retry_after)
-    except ValueError:
-        pass
-    else:
-        if math.isfinite(seconds):
-            return max(0.0, seconds)
-        return None
+    if _SECONDS_RE.fullmatch(retry_after.strip()):
+        return float(retry_after)
     try:
         dt = parsedate_to_datetime(retry_after)
+        if dt.tzinfo is None:  # HTTP dates are always GMT
+            dt = dt.replace(tzinfo=timezone.utc)
         return max(0.0, dt.timestamp() - time.time())
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError, IndexError):
         return None
 
 
@@ -89,7 +115,8 @@ def _compute_delay(attempt: int, retry_after: Optional[str], policy: RetryPolicy
 
 
 def _backoff_delay(attempt: int, policy: RetryPolicy) -> float:
-    exponential = min(policy.max_delay, policy.base_delay * (2 ** (attempt - 1)))
+    # The exponent is capped only to keep the float from overflowing.
+    exponential = min(policy.max_delay, policy.base_delay * 2.0 ** min(attempt - 1, 64))
     return exponential * (0.5 + random.random() * 0.5) if policy.jitter else exponential
 
 
@@ -136,7 +163,10 @@ def _build_kwargs(
     if params is not None:
         kwargs["params"] = params
     if headers is not None:
-        kwargs["headers"] = headers
+        # Encoded here because httpx only accepts ASCII in a ``str`` header value.
+        kwargs["headers"] = {
+            name: value.encode() if isinstance(value, str) else value for name, value in headers.items()
+        }
     if json is not None:
         kwargs["json"] = json
     if content is not None:
@@ -144,8 +174,76 @@ def _build_kwargs(
     if data is not None:
         kwargs["data"] = data
     if timeout is not None:
-        kwargs["timeout"] = timeout
+        kwargs["timeout"] = check_timeout(timeout)
     return kwargs
+
+
+def _build_request(
+    http: Union[httpx.Client, httpx.AsyncClient], method: str, url: str, kwargs: Dict[str, Any], token: Optional[str]
+) -> httpx.Request:
+    problem: httpx.InvalidURL
+    try:
+        return http.build_request(method, url, **kwargs)
+    except httpx.InvalidURL as exc:  # e.g. a parameter over httpx's length limit
+        scrub_exception(exc, token)
+        problem = exc
+    raise ValidationError(f"the request URL is invalid: {problem}")
+
+
+def _undecodable(response: httpx.Response, token: Optional[str]) -> httpx.Response:
+    """Handle a body that doesn't match its ``Content-Encoding``. A success is useless
+    without its body; an error is still classified by its status."""
+    headers = {k: v for k, v in response.headers.items() if k.lower() not in ("content-encoding", "content-length")}
+    if response.is_success:
+        raise InvalidResponseError(
+            response.status_code, "", "the response body could not be decompressed", headers=headers, token=token
+        )
+    return httpx.Response(response.status_code, headers=headers, content=b"", request=response.request)
+
+
+def _send(
+    http: httpx.Client, request: httpx.Request, send_kwargs: Dict[str, Any], stream: bool, token: Optional[str]
+) -> httpx.Response:
+    """One attempt. The body is read here, unless it is a success the caller streams, so
+    that a body cut short counts as a transport failure like any other."""
+    with redacting(token, request.url.host):
+        try:
+            response = http.send(request, stream=True, **send_kwargs)
+            if stream and response.is_success:
+                return response
+            try:
+                response.read()
+                return response
+            except httpx.DecodingError:
+                pass
+            finally:
+                response.close()
+        except Exception as exc:
+            scrub_exception(exc, token)
+            raise
+    return _undecodable(response, token)
+
+
+async def _send_async(
+    http: httpx.AsyncClient, request: httpx.Request, send_kwargs: Dict[str, Any], stream: bool, token: Optional[str]
+) -> httpx.Response:
+    """Async twin of :func:`_send`."""
+    with redacting(token, request.url.host):
+        try:
+            response = await http.send(request, stream=True, **send_kwargs)
+            if stream and response.is_success:
+                return response
+            try:
+                await response.aread()
+                return response
+            except httpx.DecodingError:
+                pass
+            finally:
+                await response.aclose()
+        except Exception as exc:
+            scrub_exception(exc, token)
+            raise
+    return _undecodable(response, token)
 
 
 def request(
@@ -171,20 +269,17 @@ def request(
 
     With ``stream=True`` the response body is left unread on success (the caller
     must iterate it and call ``.close()``), but is still read before raising on a
-    non-2xx status — without that, accessing the error body (e.g. via
-    ``RateLimitError.message``) would raise ``httpx.ResponseNotRead``.
+    non-2xx status. ``token`` is removed from anything raised or logged.
     """
     kwargs = _build_kwargs(params, headers, json, content, data, timeout)
     send_kwargs: Dict[str, Any] = {} if follow_redirects is None else {"follow_redirects": follow_redirects}
-    if stream:
-        send_kwargs["stream"] = True
     policy = retry_policy if retryable else None
     max_attempts = policy.max_attempts if policy else 1
     attempt = 1
     while True:
-        req = http.build_request(method, url, **kwargs)
+        req = _build_request(http, method, url, kwargs, token)
         try:
-            response = http.send(req, **send_kwargs)
+            response = _send(http, req, send_kwargs, stream, token)
         except httpx.TransportError:
             if policy and attempt < max_attempts:
                 time.sleep(_backoff_delay(attempt, policy))
@@ -193,14 +288,11 @@ def request(
             raise
         delay = _retry_delay(policy, attempt, max_attempts, response)
         if delay is not None:
-            if stream:
-                response.close()
             time.sleep(delay)
             attempt += 1
             continue
         if response.is_success:
             return response
-        response.read()
         raise_for_status(response, token)
 
 
@@ -224,15 +316,13 @@ async def request_async(
     """Async twin of :func:`request`."""
     kwargs = _build_kwargs(params, headers, json, content, data, timeout)
     send_kwargs: Dict[str, Any] = {} if follow_redirects is None else {"follow_redirects": follow_redirects}
-    if stream:
-        send_kwargs["stream"] = True
     policy = retry_policy if retryable else None
     max_attempts = policy.max_attempts if policy else 1
     attempt = 1
     while True:
-        req = http.build_request(method, url, **kwargs)
+        req = _build_request(http, method, url, kwargs, token)
         try:
-            response = await http.send(req, **send_kwargs)
+            response = await _send_async(http, req, send_kwargs, stream, token)
         except httpx.TransportError:
             if policy and attempt < max_attempts:
                 await asyncio.sleep(_backoff_delay(attempt, policy))
@@ -241,12 +331,9 @@ async def request_async(
             raise
         delay = _retry_delay(policy, attempt, max_attempts, response)
         if delay is not None:
-            if stream:
-                await response.aclose()
             await asyncio.sleep(delay)
             attempt += 1
             continue
         if response.is_success:
             return response
-        await response.aread()
         raise_for_status(response, token)
