@@ -1,3 +1,4 @@
+import json
 from email.utils import formatdate
 from types import SimpleNamespace
 from typing import List
@@ -37,7 +38,7 @@ def test_request_issues_a_delete_with_a_json_body():
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.method == "DELETE"
         assert request.headers["content-type"] == "application/json"
-        assert request.content == b'{"api":"x"}'
+        assert json.loads(request.content) == {"api": "x"}  # httpx versions differ in spacing
         return httpx.Response(200, json={})
 
     db = make_client(handler)

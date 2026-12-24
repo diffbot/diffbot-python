@@ -1,8 +1,10 @@
 """Diffbot web search API."""
 
-from typing import TYPE_CHECKING, Any, Dict, Optional, Sequence, Union, get_args
+from typing import TYPE_CHECKING, Any, Dict, Optional, Sequence, Union, cast, get_args
 
 from ._constants import LLM_BASE
+from ._decode import json_object
+from ._numbers import check_integer
 from .errors import ValidationError
 from .types import SnippetLength, WebSearchResponse
 
@@ -32,9 +34,9 @@ def _build_web_search_request(
             raise ValidationError(f"text must be a string or 1-{MAX_TEXT_VALUES} strings; got {len(values)}")
         params["text"] = values  # sent as repeated text= params
     if num_results is not None:
-        params["size"] = num_results
+        params["size"] = check_integer("num_results", num_results, minimum=1)
     if max_tokens is not None:
-        params["maxTokens"] = max_tokens
+        params["maxTokens"] = check_integer("max_tokens", max_tokens, minimum=1)
     if snippet_length is not None:
         length = snippet_length.lower() if isinstance(snippet_length, str) else snippet_length
         if length not in SNIPPET_LENGTHS:
@@ -58,7 +60,7 @@ def web_search(
 ) -> WebSearchResponse:
     headers, params = _build_web_search_request(client, text, num_results, max_tokens, snippet_length)
     response = client.request("GET", client.web_search_url, headers=headers, params=params)
-    return response.json()
+    return cast(WebSearchResponse, json_object(response, client.token))
 
 
 async def web_search_async(
@@ -71,4 +73,4 @@ async def web_search_async(
 ) -> WebSearchResponse:
     headers, params = _build_web_search_request(client, text, num_results, max_tokens, snippet_length)
     response = await client.request("GET", client.web_search_url, headers=headers, params=params)
-    return response.json()
+    return cast(WebSearchResponse, json_object(response, client.token))

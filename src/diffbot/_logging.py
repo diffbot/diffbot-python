@@ -1,21 +1,53 @@
-"""Redact the Diffbot API token from ``httpx`` request logs.
+"""Redact the Diffbot API token from ``httpx`` and ``httpcore`` logs.
 
 Several Diffbot endpoints take the token as a ``token=`` query parameter, and
-``httpx`` logs full request URLs at ``INFO``.
+``httpx`` logs full request URLs at ``INFO``. ``httpcore`` logs response headers at
+``DEBUG``, which hold the token when the server echoes it (e.g. in a redirect).
 """
 
 import logging
 import re
-from typing import Any, Optional
+from contextlib import contextmanager
+from contextvars import ContextVar
+from typing import Any, Iterator, Optional
 
 import httpx
+
+from .errors import redact_literal
 
 # A URL on diffbot.com or any subdomain; other hosts' URLs are left alone.
 _DIFFBOT_URL_RE = re.compile(r"https?://(?:[\w-]+\.)*diffbot\.com(?::\d+)?[/?][^\s\"]*", re.IGNORECASE)
 _TOKEN_RE = re.compile(r"([?&]token=)[^&#\s\"']+")
+_DIFFBOT_HOST_RE = re.compile(r"(?:.+\.)?diffbot\.com", re.IGNORECASE)
+
+# Loggers don't pass their filters on to child loggers, so each one is listed.
+_LOGGERS = (
+    "httpx",
+    "httpcore",
+    "httpcore.connection",
+    "httpcore.http11",
+    "httpcore.http2",
+    "httpcore.proxy",
+    "httpcore.socks",
+)
+
+#: The token of the diffbot.com request being sent in this thread or task, if any.
+_active_token: ContextVar[Optional[str]] = ContextVar("diffbot_active_token", default=None)
+
+
+@contextmanager
+def redacting(token: Optional[str], host: str) -> Iterator[None]:
+    """While active, also redact literal echoes of ``token``. Does nothing when ``host``
+    is not on diffbot.com: logs for custom base URLs are deliberately left alone."""
+    reset = _active_token.set(token if _DIFFBOT_HOST_RE.fullmatch(host) else None)
+    try:
+        yield
+    finally:
+        _active_token.reset(reset)
 
 
 def _redact(text: str) -> str:
+    text = redact_literal(text, _active_token.get() or "")
     return _DIFFBOT_URL_RE.sub(lambda url: _TOKEN_RE.sub(r"\1REDACTED", url.group()), text)
 
 
@@ -65,6 +97,8 @@ _FILTER = _TokenRedactingFilter()
 
 
 def install_httpx_token_filter() -> None:
-    """Attach the redacting filter to the ``httpx`` logger. Safe to call repeatedly:
-    ``addFilter`` ignores a filter that is already attached. Logger levels are not changed."""
-    logging.getLogger("httpx").addFilter(_FILTER)
+    """Attach the redacting filter to the ``httpx`` and ``httpcore`` loggers. Safe to call
+    repeatedly: ``addFilter`` ignores a filter that is already attached. Logger levels are
+    not changed."""
+    for name in _LOGGERS:
+        logging.getLogger(name).addFilter(_FILTER)

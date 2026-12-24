@@ -8,15 +8,17 @@ import httpx
 
 from . import __version__
 from ._constants import API_BASE, DEFAULT_TIMEOUT, KG_BASE, LLM_BASE, NLP_HOST_BASE
+from ._auth import require_token
 from ._logging import install_httpx_token_filter
+from ._numbers import check_timeout
 from ._transport import (
     QueryParams,
     RetryPolicy,
+    no_cookies,
     request as _transport_request,
     request_async as _transport_request_async,
     resolve_retry_policy,
 )
-from .errors import ValidationError
 from .types import (
     AccountResponse,
     AnalyzeExtractOptions,
@@ -127,7 +129,7 @@ class Diffbot:
         self,
         token: str,
         *,
-        timeout: float = DEFAULT_TIMEOUT,
+        timeout: Optional[float] = DEFAULT_TIMEOUT,
         retry: Union[RetryPolicy, bool, None] = None,
         api_base: str = API_BASE,
         kg_base: str = KG_BASE,
@@ -141,10 +143,16 @@ class Diffbot:
         dql_url: Optional[str] = None,
         ontology_url: Optional[str] = None,
         transport: Optional[httpx.BaseTransport] = None,
+        allow_private_urls: bool = False,
     ):
-        if not token:
-            raise ValidationError("token is required")
-        self.token = token
+        """``token`` is trimmed; a blank one raises ``ValidationError``, as does a
+        ``timeout`` that is not a positive number of seconds (``None`` means no limit).
+
+        ``allow_private_urls=True`` lets ``extract`` and ``crawl`` accept URLs on private,
+        local and reserved hosts, e.g. for a private Diffbot deployment.
+        """
+        self.token = require_token(token)
+        self.allow_private_urls = allow_private_urls
         self.api_base = api_base
         self.kg_base = kg_base
         self.llm_base = llm_base
@@ -164,8 +172,9 @@ class Diffbot:
         install_httpx_token_filter()
         self._retry_policy = resolve_retry_policy(retry)
         self._http = httpx.Client(
-            timeout=timeout,
+            timeout=check_timeout(timeout),
             headers={"User-Agent": f"diffbot-python/{__version__}"},
+            cookies=no_cookies(),
             transport=transport,
         )
 
@@ -274,7 +283,11 @@ class Diffbot:
         ``url`` is checked with :func:`diffbot.validate_extract_url`: it must be http(s)
         without credentials, and private, local and metadata hosts raise
         ``ValidationError``. Pass ``allow_private_urls=True`` (never sent to the API)
-        to allow private hosts in custom setups.
+        here or to the client to allow private hosts in custom setups.
+
+        ``api`` is a built-in or Custom API name: 1-100 letters, digits, ``-`` or ``_``.
+        ``max_pages`` (or ``"all"``) and ``summary_num_sentences`` must be at least 1,
+        ``max_tags`` at least 0, and the confidences from 0 to 1.
         """
         return _extract(self, url, api=api, fmt=fmt, **options)
 
@@ -289,7 +302,7 @@ class Diffbot:
         Pass ``response_format`` to constrain the output, e.g.
         ``{"type": "json_object"}`` or ``diffbot.json_schema_format(schema)``.
         """
-        yield from _ask(self, messages, response_format=response_format)
+        return _ask(self, messages, response_format=response_format)
 
     def ask_json(
         self,
@@ -312,7 +325,7 @@ class Diffbot:
         (the default), poll :meth:`crawl_get_job`, then fetch results with
         :meth:`crawl_download`.
         """
-        yield from _crawl(self, site, **kwargs)
+        return _crawl(self, site, **kwargs)
 
     def crawl_list_jobs(self) -> List[CrawlJob]:
         """List all crawler jobs for this token."""
@@ -415,8 +428,10 @@ class Diffbot:
         (``"query"``/``"text"``/``"queryTextFallback"``/``"crawl"``; ``"crawl"`` searches
         crawl collections, selected with ``col``), ``filter_exclude``, ``exportseparator``,
         ``exportfile``, ``jsonmode``, ``non_canonical_facts``, ``no_dedup_articles`` and
-        ``cluster``. A key given both as a named option and in ``extra`` raises
-        ``ValidationError``. ``report`` and ``view`` are not named; use ``extra``.
+        ``cluster``. ``extra`` holds any other body field, such as ``report`` or ``view``;
+        naming one that has its own argument (or ``token``) there raises ``ValidationError``.
+
+        ``size`` is 0 or more, or ``-1`` for all results; ``from_`` is 0 or more.
 
         ``search_archive=True`` also searches the archive (sent as ``searchArchive=1``
         in the query string); see :func:`diffbot.dql.needs_archive`.
@@ -429,7 +444,8 @@ class Diffbot:
 
     def dql_parallel(self, queries: Sequence[Dict[str, Any]], *, workers: int = 8) -> List[Any]:
         """Run multiple DQL queries concurrently. Each item is a dict of dql() keyword args;
-        each result's type follows that call, as for dql()."""
+        each result's type follows that call, as for dql(). Results are in input order. If a
+        query fails, the ones not yet started are not sent and the error is raised."""
         return _dql_parallel(self, queries, workers=workers)
 
     def dql_refresh_ontology(self, dest: pathlib.Path) -> None:
@@ -455,7 +471,8 @@ class Diffbot:
         """Search the web via the Diffbot LLM web search API.
 
         text: one query string, or 1-5 strings (sent as repeated ``text=`` params);
-        anything else raises ``ValidationError``.
+        anything else raises ``ValidationError``. num_results and max_tokens must be at
+        least 1.
 
         snippet_length (undocumented upstream; ``rerank`` is set internally): "short", "medium", "long" or "full" — how much of each
         page's matching content to return. Omit for the API default (long).
@@ -523,7 +540,7 @@ class DiffbotAsync:
         self,
         token: str,
         *,
-        timeout: float = DEFAULT_TIMEOUT,
+        timeout: Optional[float] = DEFAULT_TIMEOUT,
         retry: Union[RetryPolicy, bool, None] = None,
         api_base: str = API_BASE,
         kg_base: str = KG_BASE,
@@ -537,10 +554,11 @@ class DiffbotAsync:
         dql_url: Optional[str] = None,
         ontology_url: Optional[str] = None,
         transport: Optional[httpx.AsyncBaseTransport] = None,
+        allow_private_urls: bool = False,
     ):
-        if not token:
-            raise ValidationError("token is required")
-        self.token = token
+        """See :class:`Diffbot` for the options."""
+        self.token = require_token(token)
+        self.allow_private_urls = allow_private_urls
         self.api_base = api_base
         self.kg_base = kg_base
         self.llm_base = llm_base
@@ -556,8 +574,9 @@ class DiffbotAsync:
         install_httpx_token_filter()
         self._retry_policy = resolve_retry_policy(retry)
         self._http = httpx.AsyncClient(
-            timeout=timeout,
+            timeout=check_timeout(timeout),
             headers={"User-Agent": f"diffbot-python/{__version__}"},
+            cookies=no_cookies(),
             transport=transport,
         )
 
@@ -661,11 +680,15 @@ class DiffbotAsync:
         ``url`` is checked with :func:`diffbot.validate_extract_url`: it must be http(s)
         without credentials, and private, local and metadata hosts raise
         ``ValidationError``. Pass ``allow_private_urls=True`` (never sent to the API)
-        to allow private hosts in custom setups.
+        here or to the client to allow private hosts in custom setups.
+
+        ``api`` is a built-in or Custom API name: 1-100 letters, digits, ``-`` or ``_``.
+        ``max_pages`` (or ``"all"``) and ``summary_num_sentences`` must be at least 1,
+        ``max_tags`` at least 0, and the confidences from 0 to 1.
         """
         return await _extract_async(self, url, api=api, fmt=fmt, **options)
 
-    async def ask(
+    def ask(
         self,
         messages: List[ChatMessage],
         *,
@@ -676,8 +699,8 @@ class DiffbotAsync:
         Pass ``response_format`` to constrain the output, e.g.
         ``{"type": "json_object"}`` or ``diffbot.json_schema_format(schema)``.
         """
-        async for chunk in _ask_async(self, messages, response_format=response_format):
-            yield chunk
+        # Returned as is: wrapping it in another generator would delay closing the stream.
+        return _ask_async(self, messages, response_format=response_format)
 
     async def ask_json(
         self,
@@ -693,10 +716,9 @@ class DiffbotAsync:
         """
         return await _ask_json_async(self, messages, schema, response_format=response_format)
 
-    async def crawl(self, site: str, **kwargs: Any) -> AsyncIterator[CrawlEvent]:
+    def crawl(self, site: str, **kwargs: Any) -> AsyncIterator[CrawlEvent]:
         """Start a crawl job. Pass watch=True to poll until completion and yield URL_PROCESSED events."""
-        async for event in _crawl_async(self, site, **kwargs):
-            yield event
+        return _crawl_async(self, site, **kwargs)
 
     async def crawl_list_jobs(self) -> List[CrawlJob]:
         """List all crawler jobs for this token."""
@@ -799,8 +821,10 @@ class DiffbotAsync:
         (``"query"``/``"text"``/``"queryTextFallback"``/``"crawl"``; ``"crawl"`` searches
         crawl collections, selected with ``col``), ``filter_exclude``, ``exportseparator``,
         ``exportfile``, ``jsonmode``, ``non_canonical_facts``, ``no_dedup_articles`` and
-        ``cluster``. A key given both as a named option and in ``extra`` raises
-        ``ValidationError``. ``report`` and ``view`` are not named; use ``extra``.
+        ``cluster``. ``extra`` holds any other body field, such as ``report`` or ``view``;
+        naming one that has its own argument (or ``token``) there raises ``ValidationError``.
+
+        ``size`` is 0 or more, or ``-1`` for all results; ``from_`` is 0 or more.
 
         ``search_archive=True`` also searches the archive (sent as ``searchArchive=1``
         in the query string); see :func:`diffbot.dql.needs_archive`.
@@ -813,7 +837,8 @@ class DiffbotAsync:
 
     async def dql_parallel(self, queries: Sequence[Dict[str, Any]], *, workers: int = 8) -> List[Any]:
         """Run multiple DQL queries concurrently. Each item is a dict of dql() keyword args;
-        each result's type follows that call, as for dql()."""
+        each result's type follows that call, as for dql(). Results are in input order. If a
+        query fails, the ones not yet started are not sent and the error is raised."""
         return await _dql_parallel_async(self, queries, workers=workers)
 
     async def dql_fetch_ontology(self) -> Ontology:
@@ -839,7 +864,8 @@ class DiffbotAsync:
         """Search the web via the Diffbot LLM web search API.
 
         text: one query string, or 1-5 strings (sent as repeated ``text=`` params);
-        anything else raises ``ValidationError``.
+        anything else raises ``ValidationError``. num_results and max_tokens must be at
+        least 1.
 
         snippet_length (undocumented upstream; ``rerank`` is set internally): "short", "medium", "long" or "full" — how much of each
         page's matching content to return. Omit for the API default (long).

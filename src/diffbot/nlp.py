@@ -3,6 +3,8 @@
 from typing import TYPE_CHECKING, Any, Dict, Optional, Sequence
 
 from ._constants import NLP_HOST_BASE
+from ._decode import json_document
+from ._numbers import check_integer
 from .types import EntitiesResponse, NlpCustomSummary, NlpField, NlpFormat, NlpResponse
 
 if TYPE_CHECKING:
@@ -21,8 +23,7 @@ def entities(
     params: Dict[str, Any] = {"token": client.token, "fields": NLP_FIELDS}
     payload = [{"lang": lang, "format": "plain text", "content": text}]
     response = client.request("POST", client.nlp_url, params=params, json=payload)
-    data = response.json()
-    return data[0] if isinstance(data, list) else data
+    return json_document(response, client.token)  # type: ignore[return-value]
 
 
 async def entities_async(
@@ -34,8 +35,7 @@ async def entities_async(
     params: Dict[str, Any] = {"token": client.token, "fields": NLP_FIELDS}
     payload = [{"lang": lang, "format": "plain text", "content": text}]
     response = await client.request("POST", client.nlp_url, params=params, json=payload)
-    data = response.json()
-    return data[0] if isinstance(data, list) else data
+    return json_document(response, client.token)  # type: ignore[return-value]
 
 
 def _build_nlp_request(
@@ -56,6 +56,7 @@ def _build_nlp_request(
     if custom_summary is not None:
         max_sentences = custom_summary.get("max_number_of_sentences")
         if max_sentences is not None:
+            max_sentences = check_integer("max_number_of_sentences", max_sentences, minimum=1, maximum=10)
             document["customSummary"] = {"maxNumberOfSentences": max_sentences}
     return params, [document]
 
@@ -72,8 +73,7 @@ def nlp(
 ) -> NlpResponse:
     params, payload = _build_nlp_request(client, text, fields, lang, format, document_type, custom_summary)
     response = client.request("POST", client.nlp_url, params=params, json=payload)
-    data = response.json()
-    return data[0] if isinstance(data, list) else data
+    return json_document(response, client.token)  # type: ignore[return-value]
 
 
 async def nlp_async(
@@ -88,5 +88,4 @@ async def nlp_async(
 ) -> NlpResponse:
     params, payload = _build_nlp_request(client, text, fields, lang, format, document_type, custom_summary)
     response = await client.request("POST", client.nlp_url, params=params, json=payload)
-    data = response.json()
-    return data[0] if isinstance(data, list) else data
+    return json_document(response, client.token)  # type: ignore[return-value]

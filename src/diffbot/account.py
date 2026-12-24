@@ -1,7 +1,9 @@
 """Diffbot Account API: usage and token verification (``GET /v4/account``)."""
 
-from typing import TYPE_CHECKING, Any, Dict, Optional
+from typing import TYPE_CHECKING, Any, Dict, Optional, cast
 
+from ._decode import json_object
+from ._numbers import check_integer
 from .errors import AuthError
 from .types import AccountResponse
 
@@ -12,18 +14,18 @@ if TYPE_CHECKING:
 def _params(client: Any, days: Optional[int]) -> Dict[str, Any]:
     params: Dict[str, Any] = {"token": client.token}
     if days is not None:
-        params["days"] = days
+        params["days"] = check_integer("days", days, minimum=1)
     return params
 
 
 def account(client: "Diffbot", days: Optional[int] = None) -> AccountResponse:
     response = client.request("GET", client.account_url, params=_params(client, days))
-    return response.json()
+    return cast(AccountResponse, json_object(response, client.token))
 
 
 async def account_async(client: "DiffbotAsync", days: Optional[int] = None) -> AccountResponse:
     response = await client.request("GET", client.account_url, params=_params(client, days))
-    return response.json()
+    return cast(AccountResponse, json_object(response, client.token))
 
 
 def verify_token(client: "Diffbot") -> bool:

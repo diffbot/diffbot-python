@@ -4,8 +4,11 @@ import json
 import re
 from typing import TYPE_CHECKING, Any, AsyncIterator, Dict, Iterator, List, Optional
 
-from .errors import ValidationError
-from .types import AskChunk, ChatMessage, ResponseFormat
+import httpx
+
+from ._decode import AnswerDecoder
+from .errors import InvalidResponseError, ValidationError, _cap, _scrub, scrub_exception
+from .types import ChatMessage, ResponseFormat
 
 if TYPE_CHECKING:
     from .client import Diffbot, DiffbotAsync
@@ -74,27 +77,26 @@ def _build_payload(
     return headers, payload
 
 
-def _parse_chunk(line: str):
+def _loads(text: str) -> Any:
     try:
-        chunk: AskChunk = json.loads(line.replace("data: ", ""))
-    except json.JSONDecodeError:
-        return None
-    choices = chunk.get("choices")
-    if choices:
-        content = choices[0].get("delta", {}).get("content")
-        if content:
-            return content
-    return None
+        return json.loads(text)
+    except RecursionError:
+        raise ValueError("JSON is nested too deeply") from None
 
 
-def _extract_json(text: str) -> Any:
+def _extract_json(text: str, token: Optional[str] = None) -> Any:
     """Parse the model's final answer as JSON, tolerating think blocks and fences."""
+    try:
+        return _loads(text)
+    except ValueError:
+        pass
+
     cleaned = _THINK_BLOCK.sub("", text).strip()
     cleaned = _JSON_FENCE.sub("", cleaned).strip()
 
     try:
-        return json.loads(cleaned)
-    except json.JSONDecodeError:
+        return _loads(cleaned)
+    except ValueError:
         pass
 
     # Fall back to the outermost object or array span in the response.
@@ -105,11 +107,11 @@ def _extract_json(text: str) -> Any:
             spans.append((start, cleaned[start : end + 1]))
     for _, span in sorted(spans):
         try:
-            return json.loads(span)
-        except json.JSONDecodeError:
+            return _loads(span)
+        except ValueError:
             continue
 
-    raise ValidationError(f"could not parse JSON from the model response: {text[:200]!r}")
+    raise ValidationError(f"could not parse JSON from the model response: {_cap(_scrub(text, token), 200)!r}")
 
 
 #: Schema used when the caller wants JSON but has no shape in mind. This goes
@@ -142,6 +144,17 @@ def _check_tool_call_leak(parsed: Any) -> Any:
     return parsed
 
 
+def _stream_error(exc: httpx.HTTPError, response: httpx.Response, token: str) -> Exception:
+    """What to raise when reading the stream fails: the HTTP library's own error with the
+    token removed, or a Diffbot error if the body can't be decompressed."""
+    scrub_exception(exc, token)
+    if isinstance(exc, httpx.DecodingError):
+        return InvalidResponseError(
+            response.status_code, "", "the response body could not be decompressed", token=token
+        )
+    return exc
+
+
 def ask(
     client: "Diffbot",
     messages: List[ChatMessage],
@@ -150,12 +163,15 @@ def ask(
 ) -> Iterator[str]:
     headers, payload = _build_payload(client, messages, response_format=response_format)
     response = client.request("POST", client.llm_url, headers=headers, json=payload, stream=True)
+    decoder = AnswerDecoder(response, client.token)
     try:
-        for line in response.iter_lines():
-            if line:
-                content = _parse_chunk(line)
-                if content:
-                    yield content
+        for data in response.iter_bytes():
+            yield from decoder.feed(data)
+            if decoder.done:
+                break
+        yield from decoder.finish()
+    except httpx.HTTPError as exc:
+        raise _stream_error(exc, response, client.token)
     finally:
         response.close()
 
@@ -168,12 +184,17 @@ async def ask_async(
 ) -> AsyncIterator[str]:
     headers, payload = _build_payload(client, messages, response_format=response_format)
     response = await client.request("POST", client.llm_url, headers=headers, json=payload, stream=True)
+    decoder = AnswerDecoder(response, client.token)
     try:
-        async for line in response.aiter_lines():
-            if line:
-                content = _parse_chunk(line)
-                if content:
-                    yield content
+        async for data in response.aiter_bytes():
+            for text in decoder.feed(data):
+                yield text
+            if decoder.done:
+                break
+        for text in decoder.finish():
+            yield text
+    except httpx.HTTPError as exc:
+        raise _stream_error(exc, response, client.token)
     finally:
         await response.aclose()
 
@@ -187,7 +208,7 @@ def ask_json(
 ) -> Any:
     fmt = _resolve_format(schema, response_format)
     text = "".join(ask(client, messages, response_format=fmt))
-    return _check_tool_call_leak(_extract_json(text))
+    return _check_tool_call_leak(_extract_json(text, client.token))
 
 
 async def ask_json_async(
@@ -199,4 +220,4 @@ async def ask_json_async(
 ) -> Any:
     fmt = _resolve_format(schema, response_format)
     chunks = [chunk async for chunk in ask_async(client, messages, response_format=fmt)]
-    return _check_tool_call_leak(_extract_json("".join(chunks)))
+    return _check_tool_call_leak(_extract_json("".join(chunks), client.token))
