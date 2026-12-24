@@ -75,6 +75,7 @@ def test_extract_overloads():
     assert_type(db.extract("u", "article", fields=["links", "quotes"], max_tags=3), ArticleExtractResponse)
     assert_type(db.extract("u", "image", fields=["displayWidth"]), ImageExtractResponse)
     assert_type(db.extract("u", "my-custom-api"), ExtractResponse)
+    assert_type(db.extract("u", "article", allow_private_urls=True), ArticleExtractResponse)
     assert_type(db.extract("u", "article", fmt="json", timeout=60000, extra={"proxy": "x"}), ArticleExtractResponse)
 
 
@@ -118,6 +119,7 @@ def test_known_keys_type_check_and_cast_escape_hatch():
 
 def _dql_named_option_types() -> None:
     assert_type(db.dql("q", type="crawl", col="all", cluster="best", jsonmode="id"), DqlResponse)
+    assert_type(db.dql("q", search_archive=True), DqlResponse)
     assert_type(db.dql("q", format="csv", exportseparator="|", exportfile="x.csv"), str)
     assert_type(db.dql("q", non_canonical_facts=True, no_dedup_articles=True, filter_exclude="a"), DqlResponse)
     db.dql("q", type="bogus")  # type: ignore[call-overload]

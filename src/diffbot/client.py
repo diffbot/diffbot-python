@@ -218,6 +218,7 @@ class Diffbot:
             retryable=retryable,
             follow_redirects=follow_redirects,
             stream=stream,
+            token=self.token,
         )
 
     @overload
@@ -269,6 +270,11 @@ class Diffbot:
         ``summary_num_sentences``, ``max_tags``, ``tag_confidence``,
         ``category_confidence``, ``use_proxy``, and ``extra`` (a mapping of extra wire
         parameters, e.g. ``proxy``/``proxyAuth``). Which apply depends on ``api``.
+
+        ``url`` is checked with :func:`diffbot.validate_extract_url`: it must be http(s)
+        without credentials, and private, local and metadata hosts raise
+        ``ValidationError``. Pass ``allow_private_urls=True`` (never sent to the API)
+        to allow private hosts in custom setups.
         """
         return _extract(self, url, api=api, fmt=fmt, **options)
 
@@ -396,6 +402,7 @@ class Diffbot:
         non_canonical_facts: Optional[bool] = None,
         no_dedup_articles: Optional[bool] = None,
         cluster: Optional[DqlCluster] = None,
+        search_archive: Optional[bool] = None,
     ) -> Any:
         """Run a DQL query against the Diffbot Knowledge Graph (sent as ``POST`` with a JSON body).
 
@@ -410,11 +417,14 @@ class Diffbot:
         ``exportfile``, ``jsonmode``, ``non_canonical_facts``, ``no_dedup_articles`` and
         ``cluster``. A key given both as a named option and in ``extra`` raises
         ``ValidationError``. ``report`` and ``view`` are not named; use ``extra``.
+
+        ``search_archive=True`` also searches the archive (sent as ``searchArchive=1``
+        in the query string); see :func:`diffbot.dql.needs_archive`.
         """
         return _dql(self, query, size=size, from_=from_, format=format, filter=filter, exportspec=exportspec, extra=extra, raw=raw,
             type=type, col=col, filter_exclude=filter_exclude, exportseparator=exportseparator,
             exportfile=exportfile, jsonmode=jsonmode, non_canonical_facts=non_canonical_facts,
-            no_dedup_articles=no_dedup_articles, cluster=cluster,
+            no_dedup_articles=no_dedup_articles, cluster=cluster, search_archive=search_archive,
         )
 
     def dql_parallel(self, queries: Sequence[Dict[str, Any]], *, workers: int = 8) -> List[Any]:
@@ -595,6 +605,7 @@ class DiffbotAsync:
             retryable=retryable,
             follow_redirects=follow_redirects,
             stream=stream,
+            token=self.token,
         )
 
     @overload
@@ -646,6 +657,11 @@ class DiffbotAsync:
         ``summary_num_sentences``, ``max_tags``, ``tag_confidence``,
         ``category_confidence``, ``use_proxy``, and ``extra`` (a mapping of extra wire
         parameters, e.g. ``proxy``/``proxyAuth``). Which apply depends on ``api``.
+
+        ``url`` is checked with :func:`diffbot.validate_extract_url`: it must be http(s)
+        without credentials, and private, local and metadata hosts raise
+        ``ValidationError``. Pass ``allow_private_urls=True`` (never sent to the API)
+        to allow private hosts in custom setups.
         """
         return await _extract_async(self, url, api=api, fmt=fmt, **options)
 
@@ -770,6 +786,7 @@ class DiffbotAsync:
         non_canonical_facts: Optional[bool] = None,
         no_dedup_articles: Optional[bool] = None,
         cluster: Optional[DqlCluster] = None,
+        search_archive: Optional[bool] = None,
     ) -> Any:
         """Run a DQL query against the Diffbot Knowledge Graph (sent as ``POST`` with a JSON body).
 
@@ -784,11 +801,14 @@ class DiffbotAsync:
         ``exportfile``, ``jsonmode``, ``non_canonical_facts``, ``no_dedup_articles`` and
         ``cluster``. A key given both as a named option and in ``extra`` raises
         ``ValidationError``. ``report`` and ``view`` are not named; use ``extra``.
+
+        ``search_archive=True`` also searches the archive (sent as ``searchArchive=1``
+        in the query string); see :func:`diffbot.dql.needs_archive`.
         """
         return await _dql_async(self, query, size=size, from_=from_, format=format, filter=filter, exportspec=exportspec, extra=extra, raw=raw,
             type=type, col=col, filter_exclude=filter_exclude, exportseparator=exportseparator,
             exportfile=exportfile, jsonmode=jsonmode, non_canonical_facts=non_canonical_facts,
-            no_dedup_articles=no_dedup_articles, cluster=cluster,
+            no_dedup_articles=no_dedup_articles, cluster=cluster, search_archive=search_archive,
         )
 
     async def dql_parallel(self, queries: Sequence[Dict[str, Any]], *, workers: int = 8) -> List[Any]:

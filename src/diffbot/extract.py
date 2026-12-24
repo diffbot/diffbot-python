@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Any, Dict, Mapping, Optional
 if TYPE_CHECKING:
     from .client import Diffbot, DiffbotAsync
 
+from ._url import validate_extract_url
 from .errors import ExtractionError, ValidationError
 
 #: Keyword options -> wire parameter names. ``fields``/``natural_language`` take a
@@ -83,14 +84,11 @@ def _parse_response(client: Any, data: Dict[str, Any]) -> Dict[str, Any]:
     return data
 
 
-def _normalize_url(url: str) -> str:
-    return url if url.startswith("http") else f"https://{url}"
-
-
 # The public, per-API overloaded signatures live on ``Diffbot.extract`` /
 # ``DiffbotAsync.extract``; these shared implementations return ``Any``.
 def extract(client: "Diffbot", url: str, api: str = "analyze", fmt: str = "markdown", **options: Any) -> Any:
-    url = _normalize_url(url)
+    # A client-side switch, so it is removed before the wire parameters are built.
+    url = validate_extract_url(url, allow_private_urls=options.pop("allow_private_urls", False))
     response = client.request(
         "GET",
         f"{client.analyze_url}/{api}",
@@ -103,7 +101,8 @@ def extract(client: "Diffbot", url: str, api: str = "analyze", fmt: str = "markd
 async def extract_async(
     client: "DiffbotAsync", url: str, api: str = "analyze", fmt: str = "markdown", **options: Any
 ) -> Any:
-    url = _normalize_url(url)
+    # A client-side switch, so it is removed before the wire parameters are built.
+    url = validate_extract_url(url, allow_private_urls=options.pop("allow_private_urls", False))
     response = await client.request(
         "GET",
         f"{client.analyze_url}/{api}",

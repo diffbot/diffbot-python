@@ -32,6 +32,7 @@ if _legacy_version is not None:
         stacklevel=2,
     )
 
+from . import dql
 from ._auth import resolve_token
 from .ask import json_schema_format
 from .client import Diffbot, DiffbotAsync
@@ -48,6 +49,7 @@ from .errors import (
 )
 from .ontology import Ontology
 from ._transport import RetryPolicy
+from ._url import normalize_web_url, validate_extract_url
 from .types import (
     ChatMessage,
     CrawlJobStatusCode,
@@ -112,6 +114,9 @@ __all__ = [
     "Diffbot",
     "DiffbotAsync",
     "resolve_token",
+    "dql",
+    "normalize_web_url",
+    "validate_extract_url",
     "json_schema_format",
     "CrawlEvent",
     "CrawlEventType",

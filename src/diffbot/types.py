@@ -6,7 +6,7 @@ members are ``total=False`` where the wire shape genuinely allows a field to be
 absent, so a server response missing a field never breaks a type-checked caller.
 """
 
-from typing import Any, Dict, List, Literal, Mapping, Sequence, TypedDict, Union
+from typing import Any, Dict, List, Literal, Mapping, Optional, Sequence, TypedDict, Union
 
 
 #: Roles accepted by the Diffbot LLM RAG endpoint's chat messages.
@@ -46,7 +46,8 @@ DqlCluster = Literal["all", "best", "dedupe"]
 
 
 class DqlOptions(TypedDict, total=False):
-    """Named DQL options sent in the POST JSON body (keyword-only on ``dql()``).
+    """Named DQL options (keyword-only on ``dql()``), sent in the POST JSON body except
+    ``search_archive``, which goes in the query string.
 
     ``report`` and ``view`` are deliberately not named; pass them through ``extra``.
     """
@@ -60,6 +61,7 @@ class DqlOptions(TypedDict, total=False):
     non_canonical_facts: bool
     no_dedup_articles: bool
     cluster: DqlCluster
+    search_archive: Optional[bool]
 
 
 #: How much of each page's matching content `web_search` returns.
@@ -378,6 +380,8 @@ class _ExtractCommonOptions(TypedDict, total=False):
     timeout: int
     use_proxy: UseProxy
     extra: Mapping[str, Any]
+    #: Client-side only, never sent: skip the private-host check on the URL.
+    allow_private_urls: bool
 
 
 class AnalyzeExtractOptions(_ExtractCommonOptions, total=False):
