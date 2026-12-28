@@ -1,5 +1,7 @@
 # Diffbot Python Library
 
+[![Tests](https://github.com/diffbot/diffbot-python/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/diffbot/diffbot-python/actions/workflows/tests.yml) [![Live tests](https://github.com/diffbot/diffbot-python/actions/workflows/live-tests.yml/badge.svg?branch=main)](https://github.com/diffbot/diffbot-python/actions/workflows/live-tests.yml) [![PyPI](https://img.shields.io/pypi/v/diffbot.svg)](https://pypi.org/project/diffbot/) [![Python](https://img.shields.io/badge/python-3.9%20%7C%203.10%20%7C%203.11%20%7C%203.12%20%7C%203.13-blue.svg)](https://github.com/diffbot/diffbot-python/actions/workflows/tests.yml) [![License: MIT](https://img.shields.io/github/license/diffbot/diffbot-python.svg)](LICENSE)
+
 > ⚠️ **The PyPI package is now [`diffbot`](https://pypi.org/project/diffbot/)** (`pip install diffbot`).
 > `diffbot-python` is legacy and its final release (0.3.0) will never be updated.
 > See [Installation](#installation) to migrate.
