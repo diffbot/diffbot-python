@@ -12,17 +12,63 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the projec
 - `diffbot.dql`: `quote`, `validate_date`, `validate_language`, `needs_archive`, and
   organization, person and news query builders.
 - `diffbot.validate_extract_url` and `diffbot.normalize_web_url`.
+- `Diffbot(allow_private_urls=True)` and `DiffbotAsync(allow_private_urls=True)` allow
+  private hosts for every `extract` and `crawl` call.
+- `InvalidResponseError`: the API answered 200 but the body can't be used. It is an
+  `APIError` and, because a bare `json.JSONDecodeError` used to be raised, a `ValueError`.
+
+### Changed
+
+- **Creating a crawl is never retried**, whatever the retry policy, like
+  `crawl_delete_job`. A failed create may still have started the crawl: check with
+  `crawl_list_jobs`.
+- **Failures that arrive as HTTP 200 now raise** instead of looking like an empty or
+  successful result: an `errorCode` or `error` in any response, a crawl response without
+  `jobs`, a crawl delete or create that isn't confirmed, a watched job that disappears, and
+  an `ask` stream that reports an error, is cut inside an event or holds no answer.
+- **`extract(api=...)` is validated:** 1-100 letters, digits, `-` or `_`, and not `crawl`,
+  `bulk`, `custom`, `account` or `search`.
+- **`dql(extra=...)` rejects every parameter that has its own argument**, and `token`, even
+  when that argument is not used. Pass `jsonmode="extended"`, not `extra={"jsonmode": ...}`.
+- **Out-of-range numbers raise `ValidationError`** instead of being sent or dropped: sizes,
+  offsets, limits, delays, confidences, timeouts, `workers` and `RetryPolicy` settings, and
+  NaN or infinity anywhere. `crawl_delay=0` is now sent.
+- **Crawl seeds and `notify_webhook` are checked like the `extract` URL**, including the
+  block on private hosts.
+- `dql_parallel` stops at the first failure: queries that haven't started are not sent.
+- Error messages are at most 1,000 characters and end in `... [truncated]` if cut.
+  `APIError.body` keeps the full text.
+- Default crawl job names have a random part, so two crawls in one second differ.
+- A request URL over `httpx`'s length limit raises `ValidationError`, not
+  `httpx.InvalidURL`.
+
+### Fixed
+
+- `ask` no longer deletes `data: ` inside an answer or drops text around U+2028 and U+0085,
+  and `dql(format="jsonl")` no longer breaks on them. `ask_json` returns an answer that is
+  already valid JSON unchanged.
+- `DiffbotAsync.ask` releases its connection as soon as the stream is closed.
+- Cookies set by a response are no longer sent with later requests.
+- A blank token, or one with a control character, is rejected by the client constructors.
+  A credentials file that is unreadable or not UTF-8 counts as missing.
+- `RetryPolicy` ignores an unusable `Retry-After` such as `1e9`, and reads dates without a
+  time zone as GMT.
+- `diffbot.dql` builders never write a number with an exponent.
+- `db` commands report malformed responses and network errors without a traceback.
 
 ### Security
 
 - **`extract()` now validates the URL** and raises `ValidationError` for non-http(s) URLs,
   embedded credentials, and private, loopback, link-local, reserved or metadata hosts.
-  Pass `allow_private_urls=True` to allow private hosts. No DNS lookup is made.
-- **`APIError` no longer carries the API token.** `token=` values and the client's token
-  are replaced with `REDACTED` in the message, body and headers.
-- **The API token is redacted from `httpx` request logs.** Constructing `Diffbot` or
-  `DiffbotAsync` adds a filter to the `httpx` logger that rewrites `token=<value>` in
-  `diffbot.com` URLs to `token=REDACTED`. Log levels are unchanged. URLs on other hosts,
+  Pass `allow_private_urls=True` to allow private hosts. No DNS lookup is made. Whitespace
+  inside a URL is rejected too, and an upper-case scheme is lower-cased.
+- **Errors no longer carry the API token.** `token=` values and the client's token, raw or
+  encoded, are replaced with `REDACTED` in every SDK error and in `httpx` transport errors,
+  including their chained causes.
+- **The API token is redacted from `httpx` and `httpcore` logs.** Constructing `Diffbot` or
+  `DiffbotAsync` adds a filter to those loggers that rewrites `token=<value>` in
+  `diffbot.com` URLs to `token=REDACTED`, along with any echo of the token in a response
+  from `diffbot.com`. Log levels are unchanged. URLs on other hosts,
   including a custom `api_base`/`*_url`, are not rewritten.
 
 ## [3.4.1] - 2026-11-18

@@ -15,7 +15,9 @@ Old articles are only returned when the archive is searched::
 
 import math
 import re
+import sys
 from datetime import date, datetime, timezone
+from decimal import Decimal
 from typing import List, Optional, Sequence, Union
 
 from .errors import ValidationError
@@ -146,10 +148,13 @@ def _text_clause(clauses: List[str], dql_field: str, value: Optional[str], field
 
 def _number(value: float, field: str, *, integer: bool) -> str:
     kinds = (int,) if integer else (int, float)
-    if isinstance(value, bool) or not isinstance(value, kinds) or not math.isfinite(value) or value < 0:
+    if isinstance(value, bool) or not isinstance(value, kinds) or not 0 <= value < math.inf:
         kind = "integer" if integer else "number"
         raise DQLBuildError(f"{field} must be a non-negative {kind}")
-    return str(int(value)) if value == int(value) else str(value)
+    if value > sys.float_info.max:
+        raise DQLBuildError(f"{field} is too large")
+    # Not ``str(value)``, which can use an exponent. DQL only takes plain decimals.
+    return str(int(value)) if value == int(value) else format(Decimal(repr(float(value))), "f")
 
 
 def _range_clauses(

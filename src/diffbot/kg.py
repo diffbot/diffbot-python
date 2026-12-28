@@ -1,21 +1,47 @@
 """Diffbot Knowledge Graph APIs: DQL search and the ontology."""
 
 import asyncio
-import json
 import pathlib
-from concurrent.futures import ThreadPoolExecutor
-from typing import TYPE_CHECKING, Any, AsyncIterator, Dict, Iterator, List, Mapping, Optional, Sequence
+import threading
+from concurrent.futures import FIRST_EXCEPTION, ThreadPoolExecutor, wait
+from typing import TYPE_CHECKING, Any, Dict, List, Mapping, Optional, Sequence
 
 from ._constants import KG_BASE
+from ._decode import as_async, json_lines, json_object, passthrough
+from ._numbers import check_finite, check_integer
 from .errors import ValidationError
 from .ontology import Ontology
-from .types import DqlCluster, DqlEntity, DqlJsonMode, DqlType, ExportFormat
+from .types import DqlCluster, DqlJsonMode, DqlType, ExportFormat
 
 if TYPE_CHECKING:
     from .client import Diffbot, DiffbotAsync
 
 KG_DQL_ENDPOINT = f"{KG_BASE}/kg/v3/dql"
 KG_ONTOLOGY_ENDPOINT = f"{KG_BASE}/kg/ontology"
+
+#: Parameters with their own ``dql()`` option (or set by the SDK), which ``extra`` may not name.
+_RESERVED_WIRE = frozenset(
+    {
+        "token",
+        "query",
+        "size",
+        "from",
+        "format",
+        "filter",
+        "exportspec",
+        "type",
+        "col",
+        "filterExclude",
+        "exportseparator",
+        "exportfile",
+        "jsonmode",
+        "nonCanonicalFacts",
+        "noDedupArticles",
+        "cluster",
+        "searchArchive",
+    }
+)
+_RESERVED_WIRE_LOWER = frozenset(name.lower() for name in _RESERVED_WIRE)
 
 
 def _build_dql_body(
@@ -30,7 +56,8 @@ def _build_dql_body(
 ) -> Dict[str, Any]:
     """JSON body for ``POST /kg/v3/dql`` (``DqlPostRequest``). The token is *not* part
     of the body; it travels in the query string, as the spec's security scheme says."""
-    body: Dict[str, Any] = {"query": query, "size": size}
+    body: Dict[str, Any] = {"query": query, "size": check_integer("size", size, minimum=0, special=-1)}
+    from_ = check_integer("from_", from_, minimum=0)
     if from_:
         body["from"] = from_
     if format != "json":
@@ -41,15 +68,14 @@ def _build_dql_body(
         body["exportspec"] = exportspec
     if named:
         # ``named`` maps wire names to values; ``None`` means "not set".
-        set_named = {k: v for k, v in named.items() if v is not None}
-        if extra:
-            dupes = sorted(set(set_named) & set(extra))
-            if dupes:
-                raise ValidationError(
-                    f"{', '.join(dupes)} given both as a named option and in extra; pass it once"
-                )
-        body.update(set_named)
+        body.update({k: v for k, v in named.items() if v is not None})
     if extra:
+        clash = sorted(str(name) for name in extra if str(name).lower() in _RESERVED_WIRE_LOWER)
+        if clash:
+            raise ValidationError(
+                f"extra may not set {', '.join(clash)}: use the named dql() argument instead (token is set by the SDK)"
+            )
+        check_finite("extra", extra)
         body.update(extra)
     return body
 
@@ -87,28 +113,16 @@ def _dql_params(client: Any, search_archive: Optional[bool]) -> Dict[str, Any]:
     return params
 
 
-def _decode_dql(response: Any, format: ExportFormat, raw: bool) -> Any:
+def _decode_dql(response: Any, format: ExportFormat, raw: bool, token: str) -> Any:
     """Decode a DQL response by ``format``: json -> dict, csv -> str, xls/xlsx -> bytes,
     jsonl -> iterator of entities. ``raw=True`` always returns the undecoded bytes."""
     if raw or format in ("xls", "xlsx"):
-        return response.content
+        return passthrough(response, token).content
     if format == "csv":
-        return response.text
+        return passthrough(response, token).text
     if format == "jsonl":
-        return _iter_jsonl(response.text)
-    return response.json()
-
-
-def _iter_jsonl(text: str) -> Iterator[DqlEntity]:
-    for line in text.splitlines():
-        if line.strip():
-            yield json.loads(line)
-
-
-async def _aiter_jsonl(text: str) -> AsyncIterator[DqlEntity]:
-    for line in text.splitlines():
-        if line.strip():
-            yield json.loads(line)
+        return json_lines(response, token)
+    return json_object(response, token)
 
 
 # The public, overloaded signatures live on ``Diffbot.dql`` / ``DiffbotAsync.dql``;
@@ -141,7 +155,7 @@ def dql(
     )
     body = _build_dql_body(query, size, from_, format, filter, exportspec, extra, named)
     response = client.request("POST", client.dql_url, params=_dql_params(client, search_archive), json=body)
-    return _decode_dql(response, format, raw)
+    return _decode_dql(response, format, raw, client.token)
 
 
 async def dql_async(
@@ -172,9 +186,8 @@ async def dql_async(
     )
     body = _build_dql_body(query, size, from_, format, filter, exportspec, extra, named)
     response = await client.request("POST", client.dql_url, params=_dql_params(client, search_archive), json=body)
-    if not raw and format == "jsonl":
-        return _aiter_jsonl(response.text)
-    return _decode_dql(response, format, raw)
+    decoded = _decode_dql(response, format, raw, client.token)
+    return as_async(decoded) if format == "jsonl" and not raw else decoded
 
 
 def dql_parallel(
@@ -183,10 +196,31 @@ def dql_parallel(
     *,
     workers: int = 8,
 ) -> List[Any]:
+    workers = check_integer("workers", workers, minimum=1)
     if not queries:
         return []
-    with ThreadPoolExecutor(max_workers=min(workers, len(queries))) as ex:
-        return list(ex.map(lambda q: dql(client, **q), queries))
+    stop = threading.Event()
+
+    def _one(query: Dict[str, Any]) -> Any:
+        if stop.is_set():
+            return None  # never seen: the failure that set ``stop`` is raised below
+        try:
+            return dql(client, **query)
+        except BaseException:
+            stop.set()
+            raise
+
+    executor = ThreadPoolExecutor(max_workers=min(workers, len(queries)))
+    try:
+        futures = [executor.submit(_one, query) for query in queries]
+        wait(futures, return_when=FIRST_EXCEPTION)
+    finally:
+        # After a failure or an interrupt, drop the queries that haven't started, and wait
+        # for the running ones so that nothing is sent after this call returns.
+        stop.set()
+        executor.shutdown(wait=True, cancel_futures=True)
+    # Raises the first failure in input order; queries are only cancelled after a failure.
+    return [future.result() for future in futures if not future.cancelled()]
 
 
 async def dql_parallel_async(
@@ -195,25 +229,48 @@ async def dql_parallel_async(
     *,
     workers: int = 8,
 ) -> List[Any]:
+    workers = check_integer("workers", workers, minimum=1)
     if not queries:
         return []
     sem = asyncio.Semaphore(workers)
+    stop = asyncio.Event()
 
     async def _one(q: Dict[str, Any]) -> Any:
         async with sem:
-            return await dql_async(client, **q)
+            # A failure frees its slot before the rest is cancelled below, so check here too.
+            if stop.is_set():
+                return None
+            try:
+                return await dql_async(client, **q)
+            except BaseException:
+                stop.set()
+                raise
 
-    return list(await asyncio.gather(*(_one(q) for q in queries)))
+    tasks = [asyncio.ensure_future(_one(q)) for q in queries]
+    try:
+        return list(await asyncio.gather(*tasks))
+    except BaseException:
+        # Stop the rest of the batch, and wait until it has stopped, before raising.
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        raise
+
+
+def _check_ontology(response: Any, token: str) -> Any:
+    """Return ``response`` if it holds a JSON object, so an error page is never cached."""
+    json_object(response, token)
+    return response
 
 
 def dql_fetch_ontology_text(client: "Diffbot") -> str:
     """Download the ontology and return the raw JSON text, undecoded."""
-    return client.request("GET", client.ontology_url).text
+    return _check_ontology(client.request("GET", client.ontology_url), client.token).text
 
 
 async def dql_fetch_ontology_text_async(client: "DiffbotAsync") -> str:
     """Async variant of :func:`dql_fetch_ontology_text`."""
-    return (await client.request("GET", client.ontology_url)).text
+    return _check_ontology(await client.request("GET", client.ontology_url), client.token).text
 
 
 def _write_ontology(dest: pathlib.Path, content: bytes) -> None:
@@ -222,14 +279,19 @@ def _write_ontology(dest: pathlib.Path, content: bytes) -> None:
 
 
 def dql_refresh_ontology(client: "Diffbot", dest: pathlib.Path) -> None:
-    response = client.request("GET", client.ontology_url)
+    response = _check_ontology(client.request("GET", client.ontology_url), client.token)
     _write_ontology(dest, response.content)
 
 
 async def dql_refresh_ontology_async(client: "DiffbotAsync", dest: pathlib.Path) -> None:
     """Async variant of :func:`dql_refresh_ontology`."""
-    response = await client.request("GET", client.ontology_url)
-    await asyncio.to_thread(_write_ontology, dest, response.content)
+    response = _check_ontology(await client.request("GET", client.ontology_url), client.token)
+    writing = asyncio.ensure_future(asyncio.to_thread(_write_ontology, dest, response.content))
+    try:
+        await asyncio.shield(writing)
+    except asyncio.CancelledError:
+        await asyncio.wait([writing])  # a thread can't be cancelled; don't leave it running
+        raise
 
 
 def dql_fetch_ontology(client: "Diffbot") -> Ontology:
@@ -239,9 +301,9 @@ def dql_fetch_ontology(client: "Diffbot") -> Ontology:
     result. Use :func:`dql_refresh_ontology` instead to persist raw bytes to disk,
     or :func:`dql_fetch_ontology_text` for the raw JSON text.
     """
-    return Ontology.from_json(dql_fetch_ontology_text(client))
+    return Ontology(json_object(client.request("GET", client.ontology_url), client.token))
 
 
 async def dql_fetch_ontology_async(client: "DiffbotAsync") -> Ontology:
     """Async variant of :func:`dql_fetch_ontology`."""
-    return Ontology.from_json(await dql_fetch_ontology_text_async(client))
+    return Ontology(json_object(await client.request("GET", client.ontology_url), client.token))

@@ -9,6 +9,7 @@ import click
 from rich.console import Console
 from rich.live import Live
 from rich.markdown import Markdown
+from rich.markup import escape
 from rich.progress import Progress, SpinnerColumn, TextColumn
 from datetime import datetime
 
@@ -23,7 +24,7 @@ from diffbot import (
     json_schema_format,
 )
 
-from ._common import get_client, write_output
+from ._common import DiffbotGroup, get_client, number, rows, text, write_output
 
 console = Console()
 is_interactive = sys.stdout.isatty()
@@ -37,7 +38,7 @@ def print_markdown(text):
         sys.stdout.write("\n")
 
 
-@click.group()
+@click.group(cls=DiffbotGroup)
 @click.version_option(__version__, "-V", "--version", prog_name="db")
 def main():
     """
@@ -65,14 +66,14 @@ def extract(url, output, fmt, api):
         if fmt == "json":
             output_str = json.dumps(data, indent=2)
         else:
-            objects = data.get("objects", [])
-            if not objects:
+            objects = data.get("objects")
+            obj = objects[0] if isinstance(objects, list) and objects else None
+            if not isinstance(obj, dict):
                 output_str = json.dumps(data, indent=2)
             else:
-                obj = objects[0]
-                title = obj.get("title", "")
-                url = obj.get("pageUrl", "")
-                content = obj.get("content", "")
+                title = text(obj.get("title"))
+                url = text(obj.get("pageUrl"))
+                content = text(obj.get("content"))
                 output_str = f"Title: {title}\n\nURL: {url}\n\nContent: {content}"
 
         if output:
@@ -84,13 +85,13 @@ def extract(url, output, fmt, api):
         click.echo(f"Error: {e}", err=True)
         raise click.Abort()
     except ExtractionError as e:
-        click.echo(f"Extraction error {e.error_code}: {e.error}", err=True)
+        click.echo(f"Error: {e}", err=True)
         raise click.Abort()
     except AuthError:
         click.echo("Error: Invalid or unauthorized API token.", err=True)
         raise click.Abort()
     except APIError as e:
-        click.echo(f"API error {e.status_code}: {e.message or e.body}", err=True)
+        click.echo(f"API error {e.status_code}: {e._detail}", err=True)
         raise click.Abort()
 
 
@@ -190,7 +191,7 @@ def ask(prompt: str, output: Optional[str] = None, as_json: bool = False, schema
         click.echo(f"Error: {e}", err=True)
         raise click.Abort()
     except APIError as e:
-        click.echo(f"API error {e.status_code}: {e.message or e.body}", err=True)
+        click.echo(f"API error {e.status_code}: {e._detail}", err=True)
         raise click.Abort()
 
 
@@ -267,7 +268,7 @@ def crawl(site, hops, job_name, max_to_crawl, max_to_process, restrict_domain,
         click.echo("Error: Invalid or unauthorized API token.", err=True)
         raise click.Abort()
     except APIError as e:
-        click.echo(f"API error {e.status_code}: {e.message or e.body}", err=True)
+        click.echo(f"API error {e.status_code}: {e._detail}", err=True)
         raise click.Abort()
 
 
@@ -289,7 +290,8 @@ def crawl_list_jobs(job_name):
             for job in jobs:
                 name = job.get("name", "Unknown")
                 job_type = job.get("type", "Unknown")
-                status = job.get("jobStatus", {}).get("message", "Unknown")
+                job_status = job.get("jobStatus")
+                status = job_status.get("message", "Unknown") if isinstance(job_status, dict) else "Unknown"
                 lines.append(f"## {name}")
                 lines.append(f"Type: {job_type}")
                 lines.append(f"Status: {status}")
@@ -303,7 +305,7 @@ def crawl_list_jobs(job_name):
         click.echo("Error: Invalid or unauthorized API token.", err=True)
         raise click.Abort()
     except APIError as e:
-        click.echo(f"API error {e.status_code}: {e.message or e.body}", err=True)
+        click.echo(f"API error {e.status_code}: {e._detail}", err=True)
         raise click.Abort()
 
 
@@ -321,7 +323,7 @@ def crawl_delete_job(job_name):
         click.echo("Error: Invalid or unauthorized API token.", err=True)
         raise click.Abort()
     except APIError as e:
-        click.echo(f"API error {e.status_code}: {e.message or e.body}", err=True)
+        click.echo(f"API error {e.status_code}: {e._detail}", err=True)
         raise click.Abort()
 
 
@@ -378,15 +380,15 @@ def web_search(query: str, num_results, max_tokens, fmt: str, snippet_length):
             sys.stdout.write("\n")
             return
 
-        results = data.get("search_results", [])
+        results = rows(data, "search_results")
 
         if fmt == "text":
             for i, r in enumerate(results, 1):
-                date_fmt = _format_date(r.get("date", ""))
-                content = " ".join(r.get("content", "").split())
+                date_fmt = _format_date(text(r.get("date")))
+                content = " ".join(text(r.get("content")).split())
                 lines = [
-                    f"[{i}] {r.get('title', '')} (score: {r.get('score', 0):.3f})",
-                    f"URL: {r.get('pageUrl', '')}",
+                    f"[{i}] {text(r.get('title'))} (score: {number(r.get('score')) or 0:.3f})",
+                    f"URL: {text(r.get('pageUrl'))}",
                 ]
                 if date_fmt:
                     lines.append(f"Date: {date_fmt}")
@@ -397,17 +399,17 @@ def web_search(query: str, num_results, max_tokens, fmt: str, snippet_length):
         time_ms = data.get("timeMs", 0)
 
         for i, r in enumerate(results, 1):
-            score = r.get("score", 0)
-            title = r.get("title", "")
-            url = r.get("pageUrl", "")
-            date = r.get("date", "")
-            content = _strip_markdown(r.get("content", ""))
+            score = number(r.get("score")) or 0
+            title = escape(text(r.get("title")))
+            url = escape(text(r.get("pageUrl")))
+            date = text(r.get("date"))
+            content = _strip_markdown(text(r.get("content")))
 
             date_fmt = _format_date(date)
             color = _score_color(score)
             prefix_len = len(date_fmt) + 3 if date_fmt else 0  # " — "
             snippet_width = max(80, console.width * 2 - prefix_len)
-            snippet = textwrap.shorten(content, width=snippet_width, placeholder="...")
+            snippet = escape(textwrap.shorten(content, width=snippet_width, placeholder="..."))
 
             console.print(f"[bold]#{i}: {title}[/bold] [[{color}]{score:.3f}[/{color}]]")
             console.print(f"[dim blue]{url}[/dim blue]")
@@ -422,7 +424,7 @@ def web_search(query: str, num_results, max_tokens, fmt: str, snippet_length):
         click.echo("Error: Invalid or unauthorized API token.", err=True)
         raise click.Abort()
     except APIError as e:
-        click.echo(f"API error {e.status_code}: {e.message or e.body}", err=True)
+        click.echo(f"API error {e.status_code}: {e._detail}", err=True)
         raise click.Abort()
 
 

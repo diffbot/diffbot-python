@@ -6,20 +6,29 @@ The same lookup chain is used everywhere so a single credential works for the
 1. An explicit token passed to the client / function.
 2. The ``DIFFBOT_API_TOKEN`` environment variable.
 3. A ``DIFFBOT_API_TOKEN=...`` line in ``~/.diffbot/credentials``.
+
+A blank value counts as unset at every step, and so does a credentials file that is
+missing, unreadable or not valid UTF-8.
 """
 
 import os
 import pathlib
-from typing import Optional
+import unicodedata
+from typing import Any, Optional
+
+from .errors import ValidationError
 
 TOKEN_ENV_VAR = "DIFFBOT_API_TOKEN"
-CREDENTIALS_PATH = pathlib.Path.home() / ".diffbot" / "credentials"
+# ``expanduser`` leaves "~" alone when there is no home directory; ``Path.home()`` raises.
+CREDENTIALS_PATH = pathlib.Path(os.path.expanduser("~")) / ".diffbot" / "credentials"
 
 
 def _read_credentials_file() -> str:
-    if not CREDENTIALS_PATH.exists():
+    try:
+        text = CREDENTIALS_PATH.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
         return ""
-    for line in CREDENTIALS_PATH.read_text().splitlines():
+    for line in text.splitlines():
         line = line.strip()
         if line.startswith(f"{TOKEN_ENV_VAR}="):
             return line[len(TOKEN_ENV_VAR) + 1:].strip()
@@ -39,3 +48,15 @@ def resolve_token(token: Optional[str] = None) -> str:
         return env_token
 
     return _read_credentials_file()
+
+
+def require_token(token: Any) -> str:
+    """Return ``token`` trimmed, or raise :class:`ValidationError` (which never shows the
+    value) if it is blank or can't be sent."""
+    if not isinstance(token, str) or not token.strip():
+        raise ValidationError("token is required")
+    token = token.strip()
+    # Cc: control characters. Cs: lone surrogates, which can't be encoded.
+    if any(unicodedata.category(char) in ("Cc", "Cs") for char in token):
+        raise ValidationError("token contains a control or unencodable character")
+    return token

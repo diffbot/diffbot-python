@@ -129,8 +129,8 @@ SDK does not sleep or retry: the call raises at once with `RateLimitError`
 `headers["retry-after"]`), so you decide when to try again.
 
 The transport also accepts a per-call `retryable=False` escape hatch; the SDK uses it
-internally for `crawl_delete_job`, a GET-shaped mutation that must not be retried
-blindly.
+internally for creating a crawl (`crawl`) and for `crawl_delete_job`, GET-shaped mutations
+that are sent at most once whatever the retry policy.
 
 Passing `transport` replaces the httpx transport, which is the hook for proxies or
 mocking in tests. `Diffbot` takes an `httpx.BaseTransport`, `DiffbotAsync` an

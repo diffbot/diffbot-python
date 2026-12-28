@@ -7,7 +7,6 @@ This module adds the CLI's caching policy on top: the ontology is read once from
 simply delegate to an `Ontology` built from the cached document.
 """
 
-import json
 import pathlib
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -24,7 +23,7 @@ def _data() -> Dict[str, Any]:
             raise FileNotFoundError(
                 f"Ontology not found at {ONTOLOGY_PATH}. Run: db dql init"
             )
-        _CACHE["data"] = json.loads(ONTOLOGY_PATH.read_text())
+        _CACHE["data"] = Ontology.from_path(ONTOLOGY_PATH).data
     return _CACHE["data"]
 
 

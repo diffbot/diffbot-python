@@ -151,11 +151,11 @@ def test_dql_posts_json_body_with_token_in_query():
 def test_dql_body_defaults_and_options():
     seen, handler = _capture()
     db = Diffbot(token="t", transport=httpx.MockTransport(handler))
-    db.dql("q", size=0, from_=5, format="csv", filter="f", exportspec="a;b", extra={"jsonmode": "extended", "n": 3})
+    db.dql("q", size=0, from_=5, format="csv", filter="f", exportspec="a;b", extra={"view": "x", "n": 3})
     body = json.loads(seen[0].content)
     assert body == {
         "query": "q", "size": 0, "from": 5, "format": "csv", "filter": "f",
-        "exportspec": "a;b", "jsonmode": "extended", "n": 3,
+        "exportspec": "a;b", "view": "x", "n": 3,
     }
     seen.clear()
     db.dql("q", format="json", from_=0)
@@ -306,6 +306,15 @@ def test_dql_named_options_default_to_absent():
     seen.clear()
     db.dql("q", non_canonical_facts=False, type="query")
     assert json.loads(seen[0].content) == {"query": "q", "size": 10, "nonCanonicalFacts": False, "type": "query"}
+
+
+@pytest.mark.parametrize("name", ["token", "query", "size", "from", "format", "jsonmode", "searchArchive", "TOKEN"])
+def test_dql_extra_may_not_name_a_parameter_with_its_own_argument(name):
+    seen, handler = _capture()
+    db = Diffbot(token="t", transport=httpx.MockTransport(handler))
+    with pytest.raises(ValidationError, match=name):
+        db.dql("q", extra={name: "x"})
+    assert seen == []
 
 
 def test_dql_extra_collision_with_named_raises():

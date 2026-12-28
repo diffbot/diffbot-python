@@ -10,8 +10,9 @@ from rich.progress import Progress, SpinnerColumn, TextColumn
 from rich.table import Table
 
 from diffbot import AuthError, APIError
+from diffbot.dql import quote
 
-from ._common import get_client
+from ._common import get_client, number, rows, text as as_text
 
 console = Console()
 
@@ -21,7 +22,14 @@ _PALETTE = [
 ]
 
 
+def _entity_id(entity: dict) -> str:
+    """The Diffbot ID at the end of the entity's URI, or ``""``."""
+    uri = as_text(entity.get("id") or entity.get("diffbotUri"))
+    return uri.rstrip("/").rsplit("/", 1)[-1]
+
+
 def _sentiment_label(score) -> str:
+    score = number(score)
     if score is None:
         return ""
     if score > 0.1:
@@ -35,10 +43,11 @@ def _highlight_mentions(text: str, ents: list, palette: list) -> str:
     spans = []
     for i, e in enumerate(ents):
         color = palette[i % len(palette)]
-        for m in e.get("mentions", []):
-            begin = m.get("beginOffset")
-            end = m.get("endOffset")
-            if begin is not None and end is not None:
+        mentions = e.get("mentions")
+        for m in mentions if isinstance(mentions, list) else []:
+            begin = m.get("beginOffset") if isinstance(m, dict) else None
+            end = m.get("endOffset") if isinstance(m, dict) else None
+            if isinstance(begin, int) and isinstance(end, int):
                 spans.append((begin, end, color))
 
     if not spans:
@@ -94,18 +103,13 @@ def entities(text, fmt, lang):
             sys.stdout.write("\n")
             return
 
-        ents = result.get("entities", [])
+        ents = rows(result, "entities")
 
         if fmt == "dql":
-            ids = []
-            for e in ents:
-                raw = e.get("id") or e.get("diffbotUri") or ""
-                eid = raw.rstrip("/").rsplit("/", 1)[-1] if raw else ""
-                if eid:
-                    ids.append(eid)
+            ids = [eid for eid in map(_entity_id, ents) if eid]
             if not ids:
                 return
-            sys.stdout.write('id:or(' + ",".join(f'"{i}"' for i in ids) + ')\n')
+            sys.stdout.write("id:or(" + ",".join(quote(i, field="entity id") for i in ids) + ")\n")
             return
 
         doc_sentiment = result.get("sentiment")
@@ -127,19 +131,19 @@ def entities(text, fmt, lang):
 
         for i, e in enumerate(ents):
             color = _PALETTE[i % len(_PALETTE)]
-            name = e.get("name") or e.get("label") or ""
-            all_types = e.get("allTypes") or []
-            etype = all_types[0].get("name", "") if all_types else (e.get("type") or "")
-            confidence = e.get("confidence")
-            salience = e.get("salience")
+            name = escape(as_text(e.get("name") or e.get("label")))
+            all_types = e.get("allTypes")
+            first_type = all_types[0] if isinstance(all_types, list) and all_types else None
+            etype = first_type.get("name") if isinstance(first_type, dict) else e.get("type")
+            confidence = number(e.get("confidence"))
+            salience = number(e.get("salience"))
             sentiment = e.get("sentiment")
-            raw = e.get("id") or e.get("diffbotUri") or ""
-            eid = raw.rstrip("/").rsplit("/", 1)[-1] if raw else ""
+            eid = _entity_id(e)
             conf_str = f"{confidence:.2f}" if confidence is not None else ""
             sal_str = f"{salience:.2f}" if salience is not None else ""
             table.add_row(
                 f"[{color}]● {name}[/{color}]",
-                etype, conf_str, sal_str, _sentiment_label(sentiment), eid,
+                escape(as_text(etype)), conf_str, sal_str, _sentiment_label(sentiment), escape(eid),
             )
 
         console.print(_highlight_mentions(text, ents, _PALETTE))
@@ -151,5 +155,5 @@ def entities(text, fmt, lang):
         click.echo("Error: Invalid or unauthorized API token.", err=True)
         raise click.Abort()
     except APIError as e:
-        click.echo(f"API error {e.status_code}: {e.message or e.body}", err=True)
+        click.echo(f"API error {e.status_code}: {e._detail}", err=True)
         raise click.Abort()
