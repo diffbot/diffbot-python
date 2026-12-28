@@ -6,7 +6,7 @@ from typing import List
 import httpx
 import pytest
 
-from diffbot import APIError, Diffbot, DiffbotAsync, NotFoundError, RateLimitError, RetryPolicy
+from diffbot import APIError, AuthError, Diffbot, DiffbotAsync, NotFoundError, RateLimitError, RetryPolicy
 from diffbot import _transport
 from diffbot._transport import _compute_delay, raise_for_status
 
@@ -318,6 +318,11 @@ def test_raise_for_status_throws_not_found_error_for_a_404_and_attaches_headers(
 
 def test_raise_for_status_is_a_noop_for_an_ok_response():
     raise_for_status(httpx.Response(200))
+
+
+def test_raise_for_status_throws_auth_error_for_401():
+    with pytest.raises(AuthError):
+        raise_for_status(httpx.Response(401))
 
 
 def test_api_error_message_falls_back_to_error_key():
