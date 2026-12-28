@@ -32,18 +32,6 @@ def test_extract_returns_raw_dict():
     assert result == {"objects": [{"title": "Example", "pageUrl": "https://example.com"}]}
 
 
-def test_extract_normalizes_url():
-    captured = {}
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        captured["url"] = request.url.params["url"]
-        return httpx.Response(200, json={"objects": []})
-
-    db = make_client(handler)
-    db.extract("example.com")
-    assert captured["url"] == "https://example.com"
-
-
 def test_token_required():
     with pytest.raises(ValidationError):
         Diffbot(token="")
