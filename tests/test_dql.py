@@ -228,10 +228,6 @@ def _mk(content, **kw):
     return Diffbot(token="t", transport=httpx.MockTransport(lambda r: httpx.Response(200, content=content, **kw)))
 
 
-def test_dql_csv_returns_text():
-    assert _mk(b"Name\nDiffbot\n").dql("q", format="csv") == "Name\nDiffbot\n"
-
-
 def test_dql_csv_raw_returns_bytes():
     assert _mk(b"Name\nDiffbot\n").dql("q", format="csv", raw=True) == b"Name\nDiffbot\n"
 

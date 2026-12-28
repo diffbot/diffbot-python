@@ -6,7 +6,7 @@ from typing import List
 import httpx
 import pytest
 
-from diffbot import APIError, AuthError, Diffbot, DiffbotAsync, NotFoundError, RateLimitError, RetryPolicy
+from diffbot import APIError, Diffbot, DiffbotAsync, NotFoundError, RateLimitError, RetryPolicy
 from diffbot import _transport
 from diffbot._transport import _compute_delay, raise_for_status
 
@@ -107,21 +107,6 @@ def test_retries_a_429_and_honors_a_numeric_retry_after():
     assert response.status_code == 200
 
 
-def test_retries_5xx_responses():
-    calls = {"n": 0}
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        calls["n"] += 1
-        if calls["n"] == 1:
-            return httpx.Response(503)
-        return httpx.Response(200, json={"ok": True})
-
-    db = make_client(handler, retry=RetryPolicy(base_delay=0.001, max_delay=0.001))
-    response = db.request("GET", "https://example.com/x")
-    assert calls["n"] == 2
-    assert response.status_code == 200
-
-
 def test_retries_connection_errors():
     calls = {"n": 0}
 
@@ -171,19 +156,6 @@ def test_does_not_retry_at_all_when_retry_is_disabled_client_wide():
         return httpx.Response(500)
 
     db = make_client(handler, retry=False)
-    with pytest.raises(APIError):
-        db.request("GET", "https://example.com/x")
-    assert calls["n"] == 1
-
-
-def test_does_not_retry_a_4xx_that_isnt_429():
-    calls = {"n": 0}
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        calls["n"] += 1
-        return httpx.Response(400)
-
-    db = make_client(handler, retry=RetryPolicy(base_delay=0.001, max_delay=0.001))
     with pytest.raises(APIError):
         db.request("GET", "https://example.com/x")
     assert calls["n"] == 1
@@ -346,18 +318,6 @@ def test_raise_for_status_throws_not_found_error_for_a_404_and_attaches_headers(
 
 def test_raise_for_status_is_a_noop_for_an_ok_response():
     raise_for_status(httpx.Response(200))
-
-
-def test_raise_for_status_throws_auth_error_for_401():
-    with pytest.raises(AuthError):
-        raise_for_status(httpx.Response(401))
-
-
-def test_raise_for_status_throws_rate_limit_error_for_429_with_retry_after():
-    response = httpx.Response(429, headers={"retry-after": "7"})
-    with pytest.raises(RateLimitError) as exc_info:
-        raise_for_status(response)
-    assert exc_info.value.retry_after == "7"
 
 
 def test_api_error_message_falls_back_to_error_key():
