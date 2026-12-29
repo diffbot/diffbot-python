@@ -2,6 +2,7 @@ import json
 import re
 import sys
 import textwrap
+from dataclasses import asdict
 from typing import List, Optional
 from email.utils import parsedate_to_datetime
 
@@ -189,6 +190,38 @@ def ask(prompt: str, output: Optional[str] = None, as_json: bool = False, schema
         raise click.Abort()
     except ValidationError as e:
         click.echo(f"Error: {e}", err=True)
+        raise click.Abort()
+    except APIError as e:
+        click.echo(f"API error {e.status_code}: {e._detail}", err=True)
+        raise click.Abort()
+
+
+@main.command()
+@click.argument("question")
+@click.option("--json", "as_json", is_flag=True, help="Output the answer, sources and usage as JSON")
+def research(question: str, as_json: bool):
+    """Research a question with Diffbot Search Agent (may take minutes)."""
+    db = get_client()
+    try:
+        if is_interactive:
+            with Progress(SpinnerColumn(), TextColumn("[progress.description]{task.description}"), transient=True) as progress:
+                progress.add_task(description="Researching...", total=None)
+                result = db.research(question)
+        else:
+            result = db.research(question)
+
+        if as_json:
+            output = {
+                "answer": result.answer,
+                "sources": [asdict(source) for source in result.sources],
+                "usage": result.usage,
+            }
+            sys.stdout.write(json.dumps(output, indent=2))
+            sys.stdout.write("\n")
+        else:
+            print_markdown(result.answer)
+    except AuthError:
+        click.echo("Error: Invalid or unauthorized API token.", err=True)
         raise click.Abort()
     except APIError as e:
         click.echo(f"API error {e.status_code}: {e._detail}", err=True)

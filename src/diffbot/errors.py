@@ -2,7 +2,7 @@
 
 import json
 import re
-from typing import Any, Dict, Optional, Union
+from typing import Any, Dict, List, Optional, Union
 
 # ``token=<value>``, including the percent-encoded and JSON-escaped forms of ``=``.
 _TOKEN_PARAM_RE = re.compile(r"""(token(?:=|%3D|\\u003d))[^&#\s"'<>\\]+""", re.IGNORECASE)
@@ -81,6 +81,25 @@ def scrub_exception(exc: BaseException, token: Optional[str]) -> None:
                 pending.append(chained)
 
 
+def _detail_text(detail: Any) -> Optional[str]:
+    """The text of a ``detail`` member: a string, or a list of validation errors like
+    ``{"loc": ["body", "messages"], "msg": "Field required"}``. ``None`` for other shapes."""
+    if isinstance(detail, str):
+        return detail
+    if not isinstance(detail, list):
+        return None
+    problems: List[str] = []
+    for item in detail:
+        if isinstance(item, str):
+            problems.append(item)
+        elif isinstance(item, dict) and isinstance(item.get("msg"), str):
+            loc = item.get("loc")
+            parts = loc if isinstance(loc, list) else []
+            where = ".".join(str(part) for part in parts if isinstance(part, (str, int)))
+            problems.append(f"{where}: {item['msg']}" if where else item["msg"])
+    return "; ".join(problems) or None
+
+
 class DiffbotError(Exception):
     """Base class for all Diffbot SDK errors. ``str()`` is at most
     :data:`MAX_ERROR_LENGTH` characters and ends in ``... [truncated]`` if it was cut."""
@@ -127,6 +146,9 @@ class APIError(DiffbotError):
                 message = data.get("error")
             if isinstance(message, dict):
                 message = message.get("message")
+            # The LLM APIs use ``{"detail": ...}``.
+            if not isinstance(message, str):
+                message = _detail_text(data.get("detail"))
             # Scrubbed again because JSON decoding can reveal an escaped token.
             if isinstance(message, str):
                 self.message = _cap(_scrub(message, token), _MAX_DETAIL_LENGTH)

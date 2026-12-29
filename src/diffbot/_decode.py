@@ -216,6 +216,10 @@ class AnswerDecoder:
         return self._decode_chunk(payload) if payload else None
 
     def _decode_chunk(self, payload: bytes) -> Optional[str]:
+        return self._read_chunk(self._load_chunk(payload), payload)
+
+    def _load_chunk(self, payload: bytes) -> Any:
+        """The event's JSON, or ``None`` if it isn't JSON. A reported error raises."""
         chunk: Any = None
         try:
             chunk = _loads(payload)
@@ -227,6 +231,10 @@ class AnswerDecoder:
             raise_api_error(
                 self._response, self._token, payload.decode("utf-8", "replace")
             )
+        return chunk
+
+    def _read_chunk(self, chunk: Any, payload: bytes) -> Optional[str]:
+        """The event's answer text, if any. A malformed event raises."""
         # Null and absent members mean "no text in this event"; other types are malformed.
         if isinstance(chunk, dict):
             choices = chunk.get("choices")
@@ -245,3 +253,31 @@ class AnswerDecoder:
                 ):
                     return content
         self._invalid("the stream holds a malformed event", payload)
+
+
+class ResearchDecoder(AnswerDecoder):
+    """An :class:`AnswerDecoder` that also collects what ``research`` returns besides the
+    answer, and that ends at ``finish_reason: "stop"`` (Search Agent sends no ``[DONE]``)."""
+
+    def __init__(self, response: httpx.Response, token: str):
+        super().__init__(response, token)
+        self.chunks: List[Dict[str, Any]] = []
+        self.reasoning: List[str] = []
+        self.usage: Optional[Dict[str, Any]] = None
+
+    def _read_chunk(self, chunk: Any, payload: bytes) -> Optional[str]:
+        # Search Agent reports errors as {"detail": ...}.
+        if isinstance(chunk, dict) and chunk.get("detail") and not chunk.get("choices"):
+            raise_api_error(self._response, self._token, payload.decode("utf-8", "replace"))
+        content = super()._read_chunk(chunk, payload)  # rejects a malformed event
+        self.chunks.append(chunk)
+        if isinstance(chunk.get("usage"), dict):
+            self.usage = chunk["usage"]
+        choice = (chunk.get("choices") or [{}])[0]
+        delta = choice.get("delta")
+        reasoning = delta.get("reasoning_content") if isinstance(delta, dict) else None
+        if isinstance(reasoning, str):
+            self.reasoning.append(reasoning)
+        if choice.get("finish_reason") == "stop":
+            self.done = True
+        return content

@@ -6,6 +6,7 @@ members are ``total=False`` where the wire shape genuinely allows a field to be
 absent, so a server response missing a field never breaks a type-checked caller.
 """
 
+from dataclasses import dataclass, field
 from typing import Any, Dict, List, Literal, Mapping, Optional, Sequence, TypedDict, Union
 
 
@@ -517,3 +518,36 @@ class AskChunk(TypedDict, total=False):
     """One parsed SSE chunk of the streaming chat completion."""
 
     choices: List[AskChoice]
+
+
+# ---- Research / Search Agent (llm.diffbot.com/v1/chat/completions) ----
+# Unlike the overlays above, these are built by the SDK from the event stream.
+
+
+@dataclass
+class ResearchSource:
+    """One entry of the ``**Sources**`` list that ends a research answer."""
+
+    #: The number that ``[n]`` markers in the answer refer to.
+    index: int
+    title: str
+    url: str
+    #: The site named after the link, if any.
+    domain: Optional[str] = None
+
+
+@dataclass
+class ResearchResult:
+    """What ``research`` returns."""
+
+    #: The Markdown answer, as sent: inline ``[n]`` markers and the Sources list included.
+    answer: str
+    #: Parsed from the answer's ``**Sources**`` list on a best-effort basis: empty if the
+    #: list is missing or has another format.
+    sources: List[ResearchSource] = field(default_factory=lambda: [])
+    #: The research trace (``reasoning_content``), or ``None``. Never part of ``answer``.
+    reasoning: Optional[str] = field(default=None, repr=False)
+    #: Token usage, if the server sent it.
+    usage: Optional[Dict[str, Any]] = None
+    #: Every decoded stream event, in order.
+    raw: List[Dict[str, Any]] = field(default_factory=lambda: [], repr=False)

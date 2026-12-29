@@ -24,6 +24,8 @@ from laws_support import (
     PAGE,
     QUESTION,
     READS,
+    RETRIED,
+    SENT_ONCE,
     TOKEN,
     ByteStream,
     delta,
@@ -46,6 +48,7 @@ from diffbot import (
     DiffbotError,
     NotFoundError,
     RateLimitError,
+    ResearchResult,
     RetryPolicy,
 )
 from diffbot import cli as diffbot_cli
@@ -101,7 +104,7 @@ def predict(history, max_attempts):
 
 @given(
     flavor=flavors,
-    call=st.sampled_from(sorted(READS)),
+    call=st.sampled_from(sorted(RETRIED)),
     history=st.lists(attempts, min_size=6, max_size=6),
     max_attempts=st.sampled_from([None, 1, 2, 5]),
 )
@@ -118,13 +121,14 @@ def test_law_11_retries_and_the_final_error(flavor, call, history, max_attempts)
     """For every sequence of outcomes in one call: only 429, 5xx and transport failures are
     retried, at most the configured number of identical requests is sent (3 by default, 1
     with retries off), a retry waits at least ``Retry-After``, a longer one than the maximum
-    delay fails at once, and the final error depends only on the last outcome.
+    delay fails at once, and the final error depends only on the last outcome. ``research``
+    is deliberately sent once, so LAW-12's test covers it instead.
 
     Authority: LAW-11, diffbot/diffbot-dev-docs docs/conventions/sdk-integration-laws.md#law-11;
     Andrew Wessels (@shixish), 2026-12-24
     Limits: does not cover exact delays, jitter, or state-changing calls (LAW-12).
     """
-    make, body = READS[call]
+    make, body = RETRIED[call]
     sent = []
 
     def handler(request):
@@ -197,7 +201,7 @@ def respond(result, body=b"no"):
 
 @given(
     flavor=flavors,
-    call=st.sampled_from(sorted(CHANGES)),
+    call=st.sampled_from(sorted(SENT_ONCE)),
     result=bad_outcomes,
     retry=st.sampled_from(
         [
@@ -211,9 +215,11 @@ def respond(result, body=b"no"):
 )
 @example(flavor="sync", call="crawl", result=503, retry=None)
 @example(flavor="async", call="crawl", result=httpx.ReadTimeout, retry=NO_WAIT)
+@example(flavor="sync", call="research", result=503, retry=None)
 def test_law_12_a_change_is_sent_at_most_once(flavor, call, result, retry):
     """For every call that creates or deletes something, every outcome including a timeout,
-    429 or 5xx, and every retry policy, the request is sent at most once.
+    429 or 5xx, and every retry policy, the request is sent at most once. ``research``
+    changes nothing but is deliberately sent once too: a retry repeats the whole research.
 
     Authority: LAW-12, diffbot/diffbot-dev-docs docs/conventions/sdk-integration-laws.md#law-12;
     Andrew Wessels (@shixish), 2026-12-24
@@ -226,7 +232,7 @@ def test_law_12_a_change_is_sent_at_most_once(flavor, call, result, retry):
         return respond(result)
 
     with fake_clock(NOW):
-        error = outcome(run, flavor, handler, CHANGES[call][0], retry=retry)
+        error = outcome(run, flavor, handler, SENT_ONCE[call][0], retry=retry)
     assert isinstance(error, (DiffbotError, httpx.TransportError))
     assert len(sent) == 1
 
@@ -394,10 +400,11 @@ BASES = ("api_base", "kg_base", "llm_base", "nlp_base")
 @settings(max_examples=12)
 @given(
     flavor=flavors,
-    call=st.sampled_from(["dql", "ask", "crawl", "dql_parallel"]),
+    call=st.sampled_from(["dql", "ask", "crawl", "dql_parallel", "research"]),
     stall=st.sampled_from(sorted(STALLS)),
 )
 @example(flavor="async", call="ask", stall="in the body")
+@example(flavor="sync", call="research", stall="in the body")
 def test_law_13_a_stalled_server_ends_in_a_timeout(flavor, call, stall):
     """For every point at which the server stops responding, the call settles within the
     allowed attempts times the timeout, with an error recognizable as a timeout, and sends
@@ -418,7 +425,10 @@ def test_law_13_a_stalled_server_ends_in_a_timeout(flavor, call, stall):
             "transport": None,
             **dict.fromkeys(BASES, url),
         }
-        error = outcome(run, flavor, None, CALLS[call][0], **options)
+        make = CALLS[call][0]
+        if call == "research":  # its default timeout is longer than the client's
+            make = lambda db: db.research("q", timeout=timeout)
+        error = outcome(run, flavor, None, make, **options)
         elapsed = time.monotonic() - start
         settled = len(requests)
         time.sleep(0.01)
@@ -429,7 +439,7 @@ def test_law_13_a_stalled_server_ends_in_a_timeout(flavor, call, stall):
 
 @settings(max_examples=12)
 @given(
-    call=st.sampled_from(["dql", "ask", "dql_parallel", "crawl"]),
+    call=st.sampled_from(["dql", "ask", "dql_parallel", "crawl", "research"]),
     stall=st.sampled_from(sorted(STALLS)),
 )
 def test_law_13_cancelling_a_task_does_not_wait_for_the_server(call, stall):
@@ -526,6 +536,15 @@ DOCUMENTS = {
     "nlp": [{"entities": [ENTITY], "sentiment": 0.5}],
     "ask": {"choices": [{"delta": {"content": "Paris"}, "finish_reason": None}]},
     "ask_json": {"choices": [{"delta": {"content": '{"a": 1}'}}]},
+    "research": {
+        "choices": [
+            {
+                "delta": {"content": "Paris", "reasoning_content": "r"},
+                "finish_reason": "stop",
+            }
+        ],
+        "usage": {"total_tokens": 1},
+    },
     "crawl_list_jobs": {"jobs": [{**JOB, "type": "crawl", "pageCrawlSuccesses": 1}]},
     "crawl_get_job": {"jobs": [JOB]},
     "crawl_download": [{"title": "t", "pageUrl": PAGE}],
@@ -552,6 +571,7 @@ RESULT_TYPES = {
         list,
     ),
     "ask_json": object,
+    "research": ResearchResult,
     "crawl_delete_job": type(None),
 }
 # Any JSON value under the names the SDK looks at.
@@ -559,6 +579,9 @@ KNOWN_NAMES = [
     "errorCode",
     "error",
     "message",
+    "detail",
+    "reasoning_content",
+    "usage",
     "jobs",
     "choices",
     "delta",
@@ -578,7 +601,9 @@ hostile_json = st.recursive(
 
 
 def encode(call, document):
-    return sse(document) if call.startswith("ask") else json.dumps(document).encode()
+    if call in ("ask", "ask_json", "research"):
+        return sse(document)
+    return json.dumps(document).encode()
 
 
 @st.composite
@@ -699,6 +724,17 @@ NOTHING_FOUND = {
         ANSWER,
         ["Par", "is"],
         [b"", b"data: [DONE]\n\n", sse({"choices": []}), sse(delta("Par"))[:-9]],
+    ),
+    "research": (
+        ANSWER,
+        ResearchResult("Paris", raw=[delta("Par"), delta("is")]),
+        [
+            b"",
+            b"data: [DONE]\n\n",
+            sse({"choices": []}),
+            sse(delta("Par"))[:-9],
+            sse({"choices": [{"delta": {"reasoning_content": "r"}}]}),
+        ],
     ),
     "crawl_list_jobs": (b'{"jobs": []}', [], [b"{}", b'{"jobs": null}', b""]),
     "crawl_get_job": (b'{"jobs": []}', {}, [b"{}", b'{"jobs": null}', b""]),
@@ -851,6 +887,7 @@ def test_law_16_a_call_does_not_change_its_arguments(flavor, value):
         lambda db: db.dql("q", extra=arguments["extra"]),
         lambda db: db.dql_parallel(arguments["queries"]),
         lambda db: db.ask_json(arguments["messages"], arguments["schema"]),
+        lambda db: db.research(messages=arguments["messages"]),
         lambda db: db.crawl(PAGE, custom_headers=arguments["headers"]),
     ]
     for call in calls:
