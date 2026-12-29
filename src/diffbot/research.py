@@ -23,9 +23,12 @@ MODEL = "diffbot-search-agent"
 RESEARCH_TIMEOUT = 600.0
 
 _SOURCES_HEADING = re.compile(r"^\*\*Sources\*\*[ \t\r]*$", re.MULTILINE)
-# ``1. **[Title](URL)** · domain``. Indented lines are notes about the source above.
+# ``1. **[Title](URL)** · domain``. Indented lines are notes about the source above. The
+# title ends at the first ``](http``, so another link on the line isn't taken for it and
+# matching takes linear time.
 _SOURCE = re.compile(
-    r"^([0-9]{1,4})\.[ \t]+(?:\*\*)?\[(.+)\]\((https?://\S+)\)(?:\*\*)?(?:[ \t]*·[ \t]*(\S+))?",
+    r"^([0-9]{1,4})\.[ \t]+(?:\*\*)?\[((?:(?!\]\(https?://).)+)\]\((https?://\S+)\)(?:\*\*)?"
+    r"(?:[ \t]*·[ \t]*(\S+))?",
     re.MULTILINE,
 )
 

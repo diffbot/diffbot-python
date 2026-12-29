@@ -1,6 +1,7 @@
 """``research`` (Diffbot Search Agent) against a mocked server."""
 
 import json
+import time
 
 import httpx
 import pytest
@@ -19,6 +20,7 @@ from diffbot import (
     RetryPolicy,
     ValidationError,
 )
+from diffbot.research import parse_sources
 
 ANSWER = (
     "**Emmerson Mnangagwa** is the President of Zimbabwe.[1][2]\n\n"
@@ -238,13 +240,32 @@ OBSERVED = (
             "**Sources**\n\n1. [New](https://new.example) · new.example\n",
             [ResearchSource(1, "New", "https://new.example", "new.example")],
         ),
+        (
+            "**Sources**\n\n"
+            "1. **[A](https://a.example)** · a.example see also [B](https://b.example)\n",
+            [ResearchSource(1, "A", "https://a.example", "a.example")],
+        ),
     ],
-    ids=["observed", "no domain", "no section", "malformed section", "last heading"],
+    ids=[
+        "observed",
+        "no domain",
+        "no section",
+        "malformed section",
+        "last heading",
+        "second link on the line",
+    ],
 )
 async def test_parses_sources_and_leaves_the_answer_alone(flavor, answer, sources):
     result = await research(flavor, Server(content=sse(answered(answer), STOP)), "q")
     assert result.sources == sources
     assert result.answer == answer
+
+
+def test_parsing_a_long_malformed_source_takes_linear_time():
+    answer = "**Sources**\n\n1. [" + "](http://a" * 50_000
+    start = time.monotonic()
+    assert parse_sources(answer) == []
+    assert time.monotonic() - start < 5  # minutes if the time is quadratic
 
 
 # ---- errors ----
