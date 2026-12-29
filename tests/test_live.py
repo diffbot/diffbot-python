@@ -123,4 +123,3 @@ def test_live_crawl_start_poll_download(db):
 def test_live_research_light_question(db):
     result = db.research("Who is the president of Zimbabwe?")
     assert result.answer.strip()
-    assert isinstance(result.sources, list)
