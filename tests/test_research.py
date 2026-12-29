@@ -1,7 +1,6 @@
 """``research`` (Diffbot Search Agent) against a mocked server."""
 
 import json
-import time
 
 import httpx
 import pytest
@@ -16,11 +15,9 @@ from diffbot import (
     InvalidResponseError,
     RateLimitError,
     ResearchResult,
-    ResearchSource,
     RetryPolicy,
     ValidationError,
 )
-from diffbot.research import parse_sources
 
 ANSWER = (
     "**Emmerson Mnangagwa** is the President of Zimbabwe.[1][2]\n\n"
@@ -200,74 +197,6 @@ async def test_returns_usage_and_every_event(flavor):
     assert result.raw == events
 
 
-# ---- sources ----
-
-OBSERVED = (
-    "Answer [1][2].\n\n**Sources**\n\n"
-    "1. **[Mercury (planet) [NASA]](https://en.wikipedia.org/wiki/Mercury_(planet))**"
-    " · en.wikipedia.org  \n"
-    "   closest to the Sun\n"
-    "   2. [not a source](https://example.com/note)\n"
-    "2. **[Second](https://b.example/x)** · b.example\n"
-)
-
-
-@pytest.mark.anyio
-@flavors
-@pytest.mark.parametrize(
-    "answer, sources",
-    [
-        (
-            OBSERVED,
-            [
-                ResearchSource(
-                    1,
-                    "Mercury (planet) [NASA]",
-                    "https://en.wikipedia.org/wiki/Mercury_(planet)",
-                    "en.wikipedia.org",
-                ),
-                ResearchSource(2, "Second", "https://b.example/x", "b.example"),
-            ],
-        ),
-        (
-            "A [12].\r\n\r\n**Sources**\r\n\r\n12. **[T](http://a.example)**\r\n",
-            [ResearchSource(12, "T", "http://a.example", None)],
-        ),
-        ("An answer without a source list.\n\n1. [T](https://a.example)\n", []),
-        ("A.\n\n**Sources**\n\n- https://a.example\n- the other one\n", []),
-        (
-            "**Sources**\n\n1. [Old](https://old.example)\n\n"
-            "**Sources**\n\n1. [New](https://new.example) · new.example\n",
-            [ResearchSource(1, "New", "https://new.example", "new.example")],
-        ),
-        (
-            "**Sources**\n\n"
-            "1. **[A](https://a.example)** · a.example see also [B](https://b.example)\n",
-            [ResearchSource(1, "A", "https://a.example", "a.example")],
-        ),
-    ],
-    ids=[
-        "observed",
-        "no domain",
-        "no section",
-        "malformed section",
-        "last heading",
-        "second link on the line",
-    ],
-)
-async def test_parses_sources_and_leaves_the_answer_alone(flavor, answer, sources):
-    result = await research(flavor, Server(content=sse(answered(answer), STOP)), "q")
-    assert result.sources == sources
-    assert result.answer == answer
-
-
-def test_parsing_a_long_malformed_source_takes_linear_time():
-    answer = "**Sources**\n\n1. [" + "](http://a" * 50_000
-    start = time.monotonic()
-    assert parse_sources(answer) == []
-    assert time.monotonic() - start < 5  # minutes if the time is quadratic
-
-
 # ---- errors ----
 
 STATUSES = [
@@ -426,31 +355,22 @@ async def test_invalid_input_is_rejected_before_sending(flavor, kwargs):
 
 class StubClient:
     def research(self, question):
-        return ResearchResult(
-            answer=ANSWER,
-            sources=[ResearchSource(1, "T", "https://a.example", "a.example")],
-            reasoning="the trace",
-            usage={"total_tokens": 3},
-        )
+        return ResearchResult(answer=ANSWER, reasoning="the trace", usage={"total_tokens": 3})
 
 
 def _run_cli(monkeypatch, *args):
     monkeypatch.setattr(cli, "get_client", StubClient)
     monkeypatch.setattr(cli, "is_interactive", False)
-    result = CliRunner().invoke(cli.main, ["research", "q", *args])
+    return CliRunner().invoke(cli.main, ["research", "q", *args])
+
+
+def test_cli_prints_the_answer_as_returned(monkeypatch):
+    result = _run_cli(monkeypatch)
     assert result.exit_code == 0, result.output
-    return result.output
+    assert result.output == ANSWER + "\n"
 
 
-def test_cli_prints_the_answer(monkeypatch):
-    assert _run_cli(monkeypatch) == ANSWER + "\n"
-
-
-def test_cli_json_output(monkeypatch):
-    assert json.loads(_run_cli(monkeypatch, "--json")) == {
-        "answer": ANSWER,
-        "sources": [
-            {"index": 1, "title": "T", "url": "https://a.example", "domain": "a.example"}
-        ],
-        "usage": {"total_tokens": 3},
-    }
+def test_cli_has_no_json_option(monkeypatch):
+    result = _run_cli(monkeypatch, "--json")
+    assert result.exit_code != 0
+    assert "No such option" in result.output

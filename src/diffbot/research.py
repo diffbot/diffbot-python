@@ -1,10 +1,9 @@
-"""Diffbot Search Agent: research a question and return a cited Markdown answer.
+"""Diffbot Search Agent: research a question and return the Markdown answer.
 
 The request always streams, so that the connection isn't silent for the minutes a broad
 question can take; the events are assembled into one :class:`ResearchResult`.
 """
 
-import re
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 import httpx
@@ -12,7 +11,7 @@ import httpx
 from ._decode import ResearchDecoder
 from .ask import _stream_error
 from .errors import ValidationError
-from .types import ChatMessage, ResearchResult, ResearchSource
+from .types import ChatMessage, ResearchResult
 
 if TYPE_CHECKING:
     from .client import Diffbot, DiffbotAsync
@@ -21,30 +20,6 @@ MODEL = "diffbot-search-agent"
 
 #: Default timeout in seconds, unless the client's own is longer.
 RESEARCH_TIMEOUT = 600.0
-
-_SOURCES_HEADING = re.compile(r"^\*\*Sources\*\*[ \t\r]*$", re.MULTILINE)
-# ``1. **[Title](URL)** · domain``. Indented lines are notes about the source above. The
-# title ends at the first ``](http``, so another link on the line isn't taken for it and
-# matching takes linear time.
-_SOURCE = re.compile(
-    r"^([0-9]{1,4})\.[ \t]+(?:\*\*)?\[((?:(?!\]\(https?://).)+)\]\((https?://\S+)\)(?:\*\*)?"
-    r"(?:[ \t]*·[ \t]*(\S+))?",
-    re.MULTILINE,
-)
-
-
-def parse_sources(answer: str) -> List[ResearchSource]:
-    """The entries of the answer's last ``**Sources**`` list, or ``[]``."""
-    headings = list(_SOURCES_HEADING.finditer(answer))
-    if not headings:
-        return []
-    return [
-        ResearchSource(index=int(index), title=title, url=url, domain=domain)
-        for index, title, url, domain in (
-            match.groups() for match in _SOURCE.finditer(answer, headings[-1].end())
-        )
-    ]
-
 
 def _build_messages(
     query: Optional[str], messages: Optional[List[ChatMessage]]
@@ -91,7 +66,6 @@ def _result(answer: List[str], decoder: ResearchDecoder) -> ResearchResult:
     text = "".join(answer)
     return ResearchResult(
         answer=text,
-        sources=parse_sources(text),
         reasoning="".join(decoder.reasoning) or None,
         usage=decoder.usage,
         raw=decoder.chunks,
