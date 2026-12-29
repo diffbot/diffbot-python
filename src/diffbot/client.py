@@ -54,6 +54,7 @@ from .types import (
     NlpResponse,
     ProductExtractOptions,
     ProductExtractResponse,
+    ResearchResult,
     ResponseFormat,
     SnippetLength,
     VideoExtractOptions,
@@ -73,6 +74,7 @@ from .ask import (
     ask_json as _ask_json,
     ask_json_async as _ask_json_async,
 )
+from .research import research as _research, research_async as _research_async
 from .crawl import (
     CrawlEvent,
     crawl as _crawl,
@@ -137,6 +139,7 @@ class Diffbot:
         nlp_base: str = NLP_HOST_BASE,
         analyze_url: Optional[str] = None,
         llm_url: Optional[str] = None,
+        search_agent_url: Optional[str] = None,
         crawler_url: Optional[str] = None,
         web_search_url: Optional[str] = None,
         nlp_url: Optional[str] = None,
@@ -165,6 +168,7 @@ class Diffbot:
         self.crawler_url = crawler_url or f"{api_base}/v3/crawl"
         self.account_url = f"{api_base}/v4/account"
         self.llm_url = llm_url or f"{llm_base}/rag/v1/chat/completions"
+        self.search_agent_url = search_agent_url or f"{llm_base}/v1/chat/completions"
         self.web_search_url = web_search_url or f"{llm_base}/api/v1/web_search"
         self.nlp_url = nlp_url or f"{nlp_base}/v1/"
         self.dql_url = dql_url or f"{kg_base}/kg/v3/dql"
@@ -317,6 +321,28 @@ class Diffbot:
         grammar; without one it falls back to unconstrained JSON output.
         """
         return _ask_json(self, messages, schema, response_format=response_format)
+
+    def research(
+        self,
+        query: Optional[str] = None,
+        *,
+        messages: Optional[List[ChatMessage]] = None,
+        timeout: Optional[float] = None,
+    ) -> ResearchResult:
+        """Research a question with Diffbot Search Agent, which searches the web and the
+        Knowledge Graph over several steps. Light questions take seconds; heavy ones can
+        take minutes. ``result.answer`` is Markdown prose, not JSON, and there is no
+        output format option.
+
+        Pass either ``query`` (one user message) or ``messages`` (e.g. to ask a
+        follow-up), not both.
+
+        ``timeout`` defaults to 600 seconds, or the client's timeout if that is longer
+        (``None`` on the client keeps no limit). As elsewhere in this SDK, it applies to
+        each connection phase and each read, not to the total run time. The request is
+        never retried, whatever the client's ``retry`` setting.
+        """
+        return _research(self, query, messages=messages, timeout=timeout)
 
     def crawl(self, site: str, **kwargs: Any) -> Iterator[CrawlEvent]:
         """Start a crawl job.
@@ -548,6 +574,7 @@ class DiffbotAsync:
         nlp_base: str = NLP_HOST_BASE,
         analyze_url: Optional[str] = None,
         llm_url: Optional[str] = None,
+        search_agent_url: Optional[str] = None,
         crawler_url: Optional[str] = None,
         web_search_url: Optional[str] = None,
         nlp_url: Optional[str] = None,
@@ -567,6 +594,7 @@ class DiffbotAsync:
         self.crawler_url = crawler_url or f"{api_base}/v3/crawl"
         self.account_url = f"{api_base}/v4/account"
         self.llm_url = llm_url or f"{llm_base}/rag/v1/chat/completions"
+        self.search_agent_url = search_agent_url or f"{llm_base}/v1/chat/completions"
         self.web_search_url = web_search_url or f"{llm_base}/api/v1/web_search"
         self.nlp_url = nlp_url or f"{nlp_base}/v1/"
         self.dql_url = dql_url or f"{kg_base}/kg/v3/dql"
@@ -715,6 +743,16 @@ class DiffbotAsync:
         grammar; without one it falls back to unconstrained JSON output.
         """
         return await _ask_json_async(self, messages, schema, response_format=response_format)
+
+    async def research(
+        self,
+        query: Optional[str] = None,
+        *,
+        messages: Optional[List[ChatMessage]] = None,
+        timeout: Optional[float] = None,
+    ) -> ResearchResult:
+        """Async twin of :meth:`Diffbot.research`."""
+        return await _research_async(self, query, messages=messages, timeout=timeout)
 
     def crawl(self, site: str, **kwargs: Any) -> AsyncIterator[CrawlEvent]:
         """Start a crawl job. Pass watch=True to poll until completion and yield URL_PROCESSED events."""

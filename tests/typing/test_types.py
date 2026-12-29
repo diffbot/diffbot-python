@@ -20,6 +20,7 @@ from diffbot import (
     DqlResponse,
     EntitiesResponse,
     NlpResponse,
+    ResearchResult,
     ExtractResponse,
     ImageExtractResponse,
     ProductExtractResponse,
@@ -142,3 +143,12 @@ async def _ontology_text_types() -> None:
     assert_type(db.dql_fetch_ontology_text(), str)
     assert_type(await adb.dql_fetch_ontology_text(), str)
     assert_type(await adb.dql_refresh_ontology(pathlib.Path("o.json")), None)
+
+
+def _research_types() -> None:
+    assert_type(db.research("q"), ResearchResult)
+    assert_type(db.research(messages=[{"role": "user", "content": "q"}], timeout=5), ResearchResult)
+
+
+async def _research_async_types() -> None:
+    assert_type(await adb.research("q"), ResearchResult)

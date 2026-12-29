@@ -8,6 +8,7 @@ def test_defaults_every_endpoint_to_the_public_hosts():
     assert db.analyze_url == "https://api.diffbot.com/v3"
     assert db.crawler_url == "https://api.diffbot.com/v3/crawl"
     assert db.llm_url == "https://llm.diffbot.com/rag/v1/chat/completions"
+    assert db.search_agent_url == "https://llm.diffbot.com/v1/chat/completions"
     assert db.web_search_url == "https://llm.diffbot.com/api/v1/web_search"
     assert db.nlp_url == "https://nl.diffbot.com/v1/"
     assert db.dql_url == "https://kg.diffbot.com/kg/v3/dql"
@@ -29,6 +30,7 @@ def test_derives_every_kg_diffbot_com_endpoint_from_a_single_kg_base_override():
 def test_derives_every_llm_diffbot_com_endpoint_from_a_single_llm_base_override():
     db = Diffbot(token="t", llm_base="https://llm.staging.example.com")
     assert db.llm_url == "https://llm.staging.example.com/rag/v1/chat/completions"
+    assert db.search_agent_url == "https://llm.staging.example.com/v1/chat/completions"
     assert db.web_search_url == "https://llm.staging.example.com/api/v1/web_search"
 
 
@@ -52,6 +54,15 @@ def test_async_client_resolves_bases_the_same_way():
     assert db.analyze_url == "https://staging.example.com/v3"
     assert db.crawler_url == "https://staging.example.com/v3/crawl"
     assert db.dql_url == "https://kg.diffbot.com/kg/v3/dql"
+
+
+@pytest.mark.parametrize("client", [Diffbot, DiffbotAsync])
+def test_search_agent_url_can_be_derived_or_overridden(client):
+    derived = client(token="t", llm_base="https://llm.staging.example.com")
+    assert derived.search_agent_url == "https://llm.staging.example.com/v1/chat/completions"
+    db = client(token="t", search_agent_url="https://custom.example.com/chat")
+    assert db.search_agent_url == "https://custom.example.com/chat"
+    assert db.llm_url == "https://llm.diffbot.com/rag/v1/chat/completions"
 
 
 def test_token_required_async():

@@ -71,6 +71,9 @@ def failures(token):
         "json": lambda status: failed(
             status, json={"message": echo, "requestId": token}
         ),
+        "detail": lambda status: failed(
+            status, json={"detail": [{"loc": ["body", echo], "msg": echo}]}
+        ),
         "reported": lambda status: failed(
             200, json={"errorCode": status, "error": echo}
         ),

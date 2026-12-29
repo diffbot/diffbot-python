@@ -433,6 +433,26 @@ def test_law_06_text_stays_inside_its_query_parameter(flavor, call, value):
     assert sorted(query_pairs(request)) == sorted(pairs)
 
 
+@given(flavor=flavors, question=texts.filter(str.strip))
+def test_law_06_a_research_question_stays_inside_its_message(flavor, question):
+    """For every non-blank question, it arrives unchanged as the only message's content, the
+    rest of the body is fixed, and the query string is empty.
+
+    Authority: LAW-06, diffbot/diffbot-dev-docs docs/conventions/sdk-integration-laws.md#law-06;
+    Andrew Wessels (@shixish), 2026-12-24
+    Limits: does not cover unpaired surrogates.
+    """
+    server = Recorder(b'data: {"choices": [{"delta": {"content": "a"}}]}\n\n')
+    run(flavor, server, lambda db: db.research(question))
+    (request,) = server.requests
+    assert request.url.query == b""
+    assert json.loads(request.content) == {
+        "model": "diffbot-search-agent",
+        "messages": [{"role": "user", "content": question}],
+        "stream": True,
+    }
+
+
 @given(flavor=flavors, value=texts)
 def test_law_06_text_stays_inside_its_body_field(flavor, value):
     """For every value sent in a body, it arrives unchanged and only in its own field, and the

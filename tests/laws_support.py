@@ -70,6 +70,7 @@ READS: dict[str, Any] = {
     "nlp": (lambda db: db.nlp("text"), b'[{"entities": [], "sentiment": 0}]'),
     "ask": (lambda db: db.ask(QUESTION), ANSWER),
     "ask_json": (lambda db: db.ask_json(QUESTION), sse(delta('{"a": 1}'))),
+    "research": (lambda db: db.research("q"), ANSWER),
     "crawl_list_jobs": (
         lambda db: db.crawl_list_jobs(),
         json.dumps({"jobs": [JOB]}).encode(),
@@ -95,6 +96,11 @@ CHANGES: dict[str, Any] = {
 }
 
 CALLS: dict[str, Any] = {**READS, **CHANGES}
+
+#: Calls that are retried on a transient failure.
+RETRIED: dict[str, Any] = {k: v for k, v in READS.items() if k != "research"}
+#: Calls sent only once: changes, and research, which is slow and costly to repeat.
+SENT_ONCE: dict[str, Any] = {**CHANGES, "research": READS["research"]}
 
 
 def read(result: Any) -> Any:

@@ -62,7 +62,7 @@ def test_law_09_error_messages_are_capped(flavor, call, status, shape, filler, s
             status == 200 and shape == "text"
         )  # a CSV or raw body is returned as it is
         return
-    if status == 200 and shape == "text" and call in ("ask", "ask_json", "dql_jsonl"):
+    if status == 200 and shape == "text" and call in ("ask", "ask_json", "research", "dql_jsonl"):
         text = text.partition("\n")[0].strip()  # read line by line: this one failed
     message = str(error)
     assert len(message) <= ERROR_CAP
@@ -211,3 +211,31 @@ def test_law_10_a_json_answer_is_not_rewritten(flavor, value):
         )
         == value
     )
+
+
+@given(
+    data=st.data(),
+    flavor=flavors,
+    deltas=answers,
+    trace=st.lists(st.text(min_size=1), max_size=4),
+    ascii_only=st.booleans(),
+)
+def test_law_10_research_joins_every_delta(data, flavor, deltas, trace, ascii_only):
+    """For every ``research`` stream, however it is split into chunks, ``answer`` equals all
+    the text deltas joined together, and ``reasoning`` all the reasoning deltas.
+
+    Authority: LAW-10, diffbot/diffbot-dev-docs docs/conventions/sdk-integration-laws.md#law-10;
+    Andrew Wessels (@shixish), 2026-12-24
+    Limits: does not cover empty deltas, or framing other than ``data: `` and one JSON value.
+    """
+    events = [
+        {"choices": [{"delta": {"content": None, "reasoning_content": text}}]}
+        for text in trace
+    ] + [delta(text) for text in deltas]
+    body = b"".join(
+        f"data: {json.dumps(event, ensure_ascii=ascii_only)}\n\n".encode()
+        for event in events
+    )
+    result = run(flavor, chunked(body, data.draw), lambda db: db.research("q"))
+    assert result.answer == "".join(deltas)
+    assert result.reasoning == ("".join(trace) or None)
